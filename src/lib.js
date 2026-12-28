@@ -1,0 +1,167 @@
+// Pure helpers shared by the Worker and the unit tests. No dependencies.
+
+export const MAX_URL_LENGTH = 2048;
+export const USERS_PER_PAGE = 10;
+export const LINKS_PER_PAGE = 5;
+export const STATUS_APPROVED = "approved";
+export const STATUS_REMOVED = "removed";
+export const STATUS_BANNED = "banned";
+
+const URL_FORBIDDEN = /[\s\u0000-\u001f\u007f<>"`\\]/;
+
+/**
+ * Validate a user-supplied URL exactly like the original Python bot:
+ * http/https only, host required, max 2048 chars, no whitespace/control/
+ * angle-bracket/quote/backtick/backslash characters.
+ * Returns { url } on success or { error } with a user-facing reason.
+ */
+export function validateUrl(text) {
+  const value = String(text ?? "").trim();
+  if (!value) return { error: "The URL is empty." };
+  if (value.length > MAX_URL_LENGTH) {
+    return { error: `The URL is too long (max ${MAX_URL_LENGTH} characters).` };
+  }
+  if (URL_FORBIDDEN.test(value)) {
+    return { error: "The URL contains spaces or unsafe characters." };
+  }
+  let parts;
+  try {
+    parts = new URL(value);
+  } catch {
+    return { error: "The URL is malformed." };
+  }
+  if (parts.protocol !== "http:" && parts.protocol !== "https:") {
+    return { error: "Only http:// and https:// URLs are allowed." };
+  }
+  if (!parts.hostname) return { error: "The URL has no host name." };
+  return { url: value };
+}
+
+export function isValidUrl(text) {
+  return validateUrl(text).error === undefined;
+}
+
+/** Parse a positive Telegram numeric ID (or link ID). Returns number or null. */
+export function parseTelegramId(text) {
+  const value = String(text ?? "").trim();
+  if (!/^[0-9]{1,19}$/.test(value)) return null;
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n <= 0) return null;
+  return n;
+}
+
+export function esc(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+export function short(text, limit = 80) {
+  const s = String(text);
+  return s.length <= limit ? s : s.slice(0, limit - 1) + "…";
+}
+
+export function pageUrl(frontendBaseUrl, linkId) {
+  return `${String(frontendBaseUrl).replace(/\/+$/, "")}/?id=${linkId}`;
+}
+
+/** Constant-time string comparison (lengths may leak, contents do not). */
+export function timingSafeEqual(a, b) {
+  const ea = new TextEncoder().encode(String(a ?? ""));
+  const eb = new TextEncoder().encode(String(b ?? ""));
+  let diff = ea.length ^ eb.length;
+  const len = Math.max(ea.length, eb.length);
+  for (let i = 0; i < len; i++) {
+    diff |= (ea[i % Math.max(ea.length, 1)] ?? 0) ^ (eb[i % Math.max(eb.length, 1)] ?? 0);
+  }
+  return diff === 0 && ea.length === eb.length;
+}
+
+// ---------------------------------------------------------------------------
+// Gate session tokens: base64url(payloadJson) + "." + base64url(HMAC-SHA256)
+// Payload: { id, iat, exp, n } — issued-at / expiry in epoch seconds.
+// ---------------------------------------------------------------------------
+
+function b64urlEncode(bytes) {
+  let bin = "";
+  for (const byte of bytes) bin += String.fromCharCode(byte);
+  return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+function b64urlDecode(text) {
+  const b64 = text.replaceAll("-", "+").replaceAll("_", "/");
+  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+  const bin = atob(padded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+async function hmacKey(secret) {
+  return crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"],
+  );
+}
+
+export async function signGateToken(secret, linkId, nowSeconds, ttlSeconds = 3600) {
+  const payload = {
+    id: linkId,
+    iat: nowSeconds,
+    exp: nowSeconds + ttlSeconds,
+    n: b64urlEncode(crypto.getRandomValues(new Uint8Array(9))),
+  };
+  const body = b64urlEncode(new TextEncoder().encode(JSON.stringify(payload)));
+  const key = await hmacKey(secret);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
+  return `${body}.${b64urlEncode(new Uint8Array(sig))}`;
+}
+
+/**
+ * Verify a gate token for a link.
+ * Returns { ok: true, payload } or { ok: false, reason } where reason is one of
+ * "malformed" | "bad_signature" | "wrong_link" | "expired".
+ */
+export async function verifyGateToken(secret, token, linkId, nowSeconds) {
+  if (typeof token !== "string") return { ok: false, reason: "malformed" };
+  const dot = token.indexOf(".");
+  if (dot <= 0 || dot === token.length - 1) return { ok: false, reason: "malformed" };
+  const body = token.slice(0, dot);
+  const sigText = token.slice(dot + 1);
+  let payload;
+  let sig;
+  try {
+    payload = JSON.parse(new TextDecoder().decode(b64urlDecode(body)));
+    sig = b64urlDecode(sigText);
+  } catch {
+    return { ok: false, reason: "malformed" };
+  }
+  const key = await hmacKey(secret);
+  const valid = await crypto.subtle.verify(
+    "HMAC",
+    key,
+    sig,
+    new TextEncoder().encode(body),
+  );
+  if (!valid) return { ok: false, reason: "bad_signature" };
+  if (payload.id !== linkId) return { ok: false, reason: "wrong_link" };
+  if (typeof payload.iat !== "number" || typeof payload.exp !== "number") {
+    return { ok: false, reason: "malformed" };
+  }
+  if (nowSeconds > payload.exp) return { ok: false, reason: "expired" };
+  return { ok: true, payload };
+}
+
+/**
+ * Decide whether the gate timer has elapsed for a verified token.
+ * Returns { unlocked: true } or { unlocked: false, retryAfterSeconds }.
+ */
+export function gateTimerState(payload, nowSeconds, durationSeconds) {
+  const elapsed = nowSeconds - payload.iat;
+  if (elapsed >= durationSeconds) return { unlocked: true, retryAfterSeconds: 0 };
+  return { unlocked: false, retryAfterSeconds: durationSeconds - elapsed };
+}

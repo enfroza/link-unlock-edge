@@ -1,0 +1,19 @@
+{
+  "description": "Link Unlock \u2014 Telegram bot + gated link pages on Cloudflare Workers + D1 (no VPS).",
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "name": "link-unlock-cloudflare",
+  "private": true,
+  "scripts": {
+    "db:backup": "wrangler d1 export link-unlock --remote --output backup.sql",
+    "db:create": "wrangler d1 create link-unlock",
+    "db:migrate:local": "wrangler d1 migrations apply link-unlock --local",
+    "db:migrate:remote": "wrangler d1 migrations apply link-unlock --remote",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "test": "node --test \"tests/*.test.js\""
+  },
+  "type": "module",
+  "version": "1.0.0"
+}
