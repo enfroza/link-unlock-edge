@@ -157,6 +157,7 @@ function plansKeyboard() {
     [btn("⭐ Starter — Rs. 490/month", "plan:starter")],
     [btn("🚀 Pro — Rs. 990/month", "plan:pro")],
     [btn("♾️ Lifetime — Rs. 9,900", "plan:lifetime")],
+    [btn("🏠 Main Menu", "main_menu")],
   ]);
 }
 
