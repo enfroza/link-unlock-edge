@@ -25,7 +25,7 @@ import {
   verifyGateToken,
 } from "./lib.js";
 import { getLinkPublic } from "./db.js";
-import { faviconSvg, gatePageHtml, landingPageHtml, manifestJson } from "./gate.js";
+import { faviconSvg, gatePageHtml, landingPageHtml, legalPageHtml, manifestJson } from "./gate.js";
 import { handleTelegramUpdate } from "./telegram.js";
 
 const SECURITY_HEADERS = {
@@ -159,6 +159,10 @@ export async function handleRequest(request, env) {
   if (path === "/" && request.method === "GET") {
     const opts = { baseUrl: runtimeEnv.FRONTEND_BASE_URL };
     return htmlResponse(url.searchParams.has("id") ? gatePageHtml(opts) : landingPageHtml(opts));
+  }
+
+  if ((path === "/terms" || path === "/privacy") && request.method === "GET") {
+    return htmlResponse(legalPageHtml(path.slice(1), { baseUrl: runtimeEnv.FRONTEND_BASE_URL }));
   }
 
   if (path === "/favicon.svg" && request.method === "GET") {

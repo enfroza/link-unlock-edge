@@ -306,7 +306,8 @@ ${main}`;
 function footer() {
   return `<footer class="footer">
   Link Unlock — Secure Content Gate<br>
-  Protected links, released only after server-verified steps.
+  Protected links, released only after server-verified steps.<br>
+  <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a>
 </footer>`;
 }
 
@@ -677,6 +678,55 @@ ${head({
   indexable: false,
 })}
 <style>${BASE_CSS}${GATE_CSS}${LANDING_CSS}</style>
+</head>
+<body>
+${chrome({ main })}
+</body>
+</html>`;
+}
+
+export function legalPageHtml(kind, opts = {}) {
+  const isTerms = kind === "terms";
+  const title = isTerms ? "Terms and Conditions" : "Privacy Policy";
+  const body = isTerms ? `
+    <h2>1. The service</h2>
+    <p>Link Unlock is a private, invitation-only tool that lets approved users create gated links. A visitor completes the steps shown on the gate page before the destination link is released. Access is granted at the operator's discretion and may be withdrawn at any time.</p>
+    <h2>2. Your content, your responsibility</h2>
+    <p>You are solely responsible for every link you create and for the content it leads to. Link Unlock does not host, store, or review destination content; it only stores the URLs you provide. You must have the legal right to share anything you link to.</p>
+    <h2>3. Prohibited use</h2>
+    <p>You may not use Link Unlock to distribute content that is illegal, infringes copyright or other rights, contains malware or phishing, or harms others. Links or accounts that break these rules may be removed or banned without notice.</p>
+    <h2>4. Subscriptions and payments</h2>
+    <p>Paid plans, where offered, are billed for the period shown at purchase. Access ends when the paid period ends unless renewed. Payments are generally non-refundable once access has been granted, except where required by law or where the service was unavailable for a substantial part of the paid period.</p>
+    <h2>5. Availability</h2>
+    <p>The service is provided "as is" without warranties. We work to keep it available but do not guarantee uninterrupted operation, and we are not liable for losses caused by downtime, link removal, or third-party services.</p>
+    <h2>6. Changes</h2>
+    <p>These terms may be updated from time to time. Continued use of the service after an update means you accept the updated terms.</p>
+    <h2>7. Contact</h2>
+    <p>Questions about these terms can be sent to the operator through the Telegram channel @KodezLK.</p>`
+  : `
+    <h2>What we store</h2>
+    <p>For approved users we store your Telegram user ID, your account status, and the links you create (the step URL and destination URL). For visitors we process standard technical data such as IP address and browser information to operate the gate, prevent abuse, and enforce the unlock timer.</p>
+    <h2>What we do not do</h2>
+    <p>We do not sell personal data. Destination content is not hosted by Link Unlock; following an unlocked link takes you to a third-party site with its own privacy practices.</p>
+    <h2>Cookies and storage</h2>
+    <p>The gate page may use minimal browser storage needed for the unlock flow to work. Advertising partners, where enabled, may use their own cookies under their own policies.</p>
+    <h2>Data removal</h2>
+    <p>Approved users can ask the operator to delete their links and account data through the Telegram channel @KodezLK. Removed data may remain in backups for a limited period.</p>
+    <h2>Changes</h2>
+    <p>This policy may be updated from time to time; the current version is always available on this page.</p>`;
+  const main = `<main class="wrap">
+  <section class="hero" style="text-align:left">
+    <h1 style="font-size:2rem">${title}</h1>
+    <p class="sub" style="text-align:left">Last updated: 29 December 2026</p>
+    <div class="legal">${body}</div>
+  </section>
+  ${footer()}
+</main>`;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+${head({ title: `${title} — Link Unlock`, description: `${title} for the Link Unlock gated link service.`, baseUrl: opts.baseUrl, indexable: true })}
+<style>${BASE_CSS}${GATE_CSS}.legal h2{font-size:1.1rem;margin:1.4rem 0 .4rem}.legal p{color:#c9c9d6;line-height:1.65;margin:.4rem 0}</style>
 </head>
 <body>
 ${chrome({ main })}
