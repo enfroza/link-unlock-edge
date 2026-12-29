@@ -5,6 +5,8 @@ name = "link-unlock"
 main = "src/index.js"
 compatibility_date = "2025-01-01"
 workers_dev = true
+# Keep dashboard-set variables (e.g. PAYMENT_DETAILS) across Git deploys.
+keep_vars = true
 
 # Public base URL used to build generated gate links (/?id=N).
 # Change this if you use a different domain (e.g. link.kodez.com).
