@@ -18,8 +18,8 @@ GATE_TIMER_SECONDS = "30"
 # then paste the printed database_id below (replace the placeholder).
 [[d1_databases]]
 binding = "DB"
-database_name = "link-unlock"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_name = "link-unlock-db"
+database_id = "aa29cc1a-c4ad-4ed0-a2b2-1669cc6448b7"
 migrations_dir = "migrations"
 
 # Custom domain (optional, after the zone is on Cloudflare):
