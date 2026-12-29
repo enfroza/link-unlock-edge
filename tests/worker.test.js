@@ -8,6 +8,10 @@ import {
   verifyGateToken,
   gateTimerState,
   timingSafeEqual,
+  PLANS,
+  canCreateLink,
+  computeExpiry,
+  isSubscriptionActive,
 } from "../src/lib.js";
 import { handleRequest } from "../src/index.js";
 
@@ -42,15 +46,23 @@ class FakeD1 {
     this.users = new Map(); // telegram_id -> row
     this.prefs = new Map();
     this.conv = new Map();
+    this.subs = new Map(); // telegram_id -> subscription row
     this.seq = 0;
   }
   prepare(sql) {
     return new FakeStatement(this, sql);
   }
-  seedLink(telegram_id, open_url, unlock_url) {
+  seedLink(telegram_id, open_url, unlock_url, created_at) {
     const id = ++this.seq;
-    this.links.push({ id, telegram_id, open_url, unlock_url, created_at: "2026-12-28 00:00:00" });
+    const now = new Date().toISOString().slice(0, 19).replace("T", " ");
+    this.links.push({ id, telegram_id, open_url, unlock_url, created_at: created_at ?? now });
     return id;
+  }
+  seedSub(telegram_id, plan, expires_at) {
+    this.subs.set(telegram_id, {
+      telegram_id, plan, expires_at,
+      updated_at: "2026-01-01 00:00:00",
+    });
   }
   authorized(id) {
     return this.users.get(id)?.status === "approved";
@@ -59,6 +71,14 @@ class FakeD1 {
     if (sql.startsWith("SELECT status FROM approved_users")) {
       const u = this.users.get(p[0]);
       return u ? [{ status: u.status }] : [];
+    }
+    if (sql.includes("strftime('%Y-%m', created_at)")) {
+      const ym = new Date().toISOString().slice(0, 7);
+      return [{ n: this.links.filter((l) => l.telegram_id === p[0] && l.created_at.startsWith(ym)).length }];
+    }
+    if (sql.startsWith("SELECT telegram_id, plan, expires_at, updated_at FROM subscriptions")) {
+      const sub = this.subs.get(p[0]);
+      return sub ? [{ ...sub }] : [];
     }
     if (sql.startsWith("SELECT COUNT(*) AS n FROM links WHERE telegram_id")) {
       return [{ n: this.links.filter((l) => l.telegram_id === p[0]).length }];
@@ -166,6 +186,13 @@ class FakeD1 {
       if (!u) return done(0);
       u.status = status;
       if (sql.includes("added_by")) u.added_by = p[0];
+      return done(1);
+    }
+    if (sql.startsWith("INSERT INTO subscriptions")) {
+      this.subs.set(p[0], {
+        telegram_id: p[0], plan: p[1], expires_at: p[2],
+        updated_at: new Date().toISOString().slice(0, 19).replace("T", " "),
+      });
       return done(1);
     }
     if (sql.startsWith("INSERT INTO links")) {
@@ -450,7 +477,8 @@ test("unauthorized user is restricted; admin approves; user creates link", async
   assert.match(sentTexts().at(-1), /approved/);
   assert.equal(db.users.get(USER).status, "approved");
 
-  // USER creates a link through the conversation
+  // USER creates a link through the conversation (needs a subscription)
+  await webhook(env, msgUpdate(ADMIN, `/activate ${USER} starter`));
   await webhook(env, cbUpdate(USER, "create_new"));
   await webhook(env, msgUpdate(USER, "https://open.example/step1"));
   await webhook(env, msgUpdate(USER, "https://unlock.example/final"));
@@ -470,6 +498,7 @@ test("removed user loses bot access but public link keeps working; re-add restor
   const db = new FakeD1();
   const env = makeEnv(db);
   await webhook(env, msgUpdate(ADMIN, `/adduser ${USER}`));
+  await webhook(env, msgUpdate(ADMIN, `/activate ${USER} pro`));
   await webhook(env, cbUpdate(USER, "create_new"));
   await webhook(env, msgUpdate(USER, "https://open.example/a"));
   await webhook(env, msgUpdate(USER, "https://unlock.example/b"));
@@ -513,6 +542,7 @@ test("edit/delete enforce ownership", async () => {
   const db = new FakeD1();
   const env = makeEnv(db);
   await webhook(env, msgUpdate(ADMIN, `/adduser ${USER}`));
+  await webhook(env, msgUpdate(ADMIN, `/activate ${USER} pro`));
   await webhook(env, msgUpdate(ADMIN, `/adduser ${STRANGER}`));
   const id = db.seedLink(USER, "https://open.example/a", "https://unlock.example/b");
 
@@ -579,4 +609,161 @@ test("favicon + manifest routes", async () => {
   assert.equal(manifest.name, "Link Unlock");
   assert.equal(manifest.display, "standalone");
   assert.equal(manifest.icons[0].src, "/favicon.svg");
+});
+
+// ---------------------------------------------------------------------------
+// Subscriptions
+// ---------------------------------------------------------------------------
+test("plan catalogue + expiry maths", () => {
+  assert.equal(PLANS.starter.price, 490);
+  assert.equal(PLANS.starter.monthlyLimit, 200);
+  assert.equal(PLANS.pro.price, 990);
+  assert.equal(PLANS.pro.monthlyLimit, null);
+  assert.equal(PLANS.lifetime.price, 9900);
+
+  const now = Date.parse("2026-12-29T00:00:00Z");
+  assert.equal(computeExpiry("starter", now), "2027-01-28 00:00:00");
+  assert.equal(computeExpiry("lifetime", now), null);
+  // Renewal extends from a future expiry; expired restarts from now.
+  assert.equal(
+    computeExpiry("pro", now, { plan: "pro", expires_at: "2027-01-10 00:00:00" }),
+    "2027-02-09 00:00:00",
+  );
+  assert.equal(
+    computeExpiry("pro", now, { plan: "pro", expires_at: "2026-12-01 00:00:00" }),
+    "2027-01-28 00:00:00",
+  );
+  // Lifetime is never downgraded.
+  assert.equal(computeExpiry("starter", now, { plan: "lifetime", expires_at: null }), null);
+
+  assert.ok(isSubscriptionActive({ plan: "lifetime", expires_at: null }, now));
+  assert.ok(isSubscriptionActive({ plan: "pro", expires_at: "2027-01-01 00:00:00" }, now));
+  assert.ok(!isSubscriptionActive({ plan: "pro", expires_at: "2026-12-01 00:00:00" }, now));
+  assert.ok(!isSubscriptionActive(null, now));
+});
+
+test("canCreateLink enforcement verdicts", () => {
+  const now = Date.parse("2026-12-29T00:00:00Z");
+  assert.deepEqual(canCreateLink({ isAdmin: true, sub: null, linksThisMonth: 999, nowMs: now }), { ok: true });
+  assert.equal(canCreateLink({ isAdmin: false, sub: null, linksThisMonth: 0, nowMs: now }).reason, "no_subscription");
+  const expired = { plan: "starter", expires_at: "2026-12-01 00:00:00" };
+  assert.equal(canCreateLink({ isAdmin: false, sub: expired, linksThisMonth: 0, nowMs: now }).reason, "expired");
+  const starter = { plan: "starter", expires_at: "2027-01-28 00:00:00" };
+  assert.ok(canCreateLink({ isAdmin: false, sub: starter, linksThisMonth: 199, nowMs: now }).ok);
+  assert.equal(canCreateLink({ isAdmin: false, sub: starter, linksThisMonth: 200, nowMs: now }).reason, "monthly_limit");
+  const pro = { plan: "pro", expires_at: "2027-01-28 00:00:00" };
+  assert.ok(canCreateLink({ isAdmin: false, sub: pro, linksThisMonth: 100000, nowMs: now }).ok);
+});
+
+function photoUpdate(userId) {
+  return {
+    update_id: 3,
+    message: {
+      message_id: 30,
+      from: { id: userId, username: "buyer" },
+      chat: { id: userId, type: "private" },
+      photo: [{ file_id: "small" }, { file_id: "big-slip" }],
+    },
+  };
+}
+
+test("buy flow: plans -> slip photo -> admin approve activates + approves", async () => {
+  const db = new FakeD1();
+  const env = makeEnv(db, { PAYMENT_DETAILS: "Bank: Test\nAcc: 123" });
+
+  await webhook(env, msgUpdate(STRANGER, "/plans"));
+  assert.match(sentTexts().at(-1), /Starter — Rs\. 490/);
+  assert.match(sentTexts().at(-1), /Lifetime — Rs\. 9,900/);
+
+  await webhook(env, cbUpdate(STRANGER, "plan:starter"));
+  assert.match(sentTexts().at(-1), /Acc: 123/);
+  assert.match(sentTexts().at(-1), /payment slip/);
+
+  tgCalls = [];
+  await webhook(env, photoUpdate(STRANGER));
+  const photo = tgCalls.find((c) => c.method === "sendPhoto");
+  assert.ok(photo, "slip forwarded to admin");
+  assert.equal(photo.body.chat_id, ADMIN);
+  assert.equal(photo.body.photo, "big-slip");
+  assert.match(photo.body.caption, new RegExp(String(STRANGER)));
+  assert.match(photo.body.caption, /Starter/);
+  const buttons = photo.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  assert.deepEqual(buttons, [`pay:approve:${STRANGER}:starter`, `pay:reject:${STRANGER}:starter`]);
+  assert.match(sentTexts().at(-1), /Slip received/);
+
+  // Non-admin cannot approve their own payment.
+  await webhook(env, cbUpdate(STRANGER, `pay:approve:${STRANGER}:starter`));
+  assert.equal(db.subs.size, 0);
+
+  await webhook(env, cbUpdate(ADMIN, `pay:approve:${STRANGER}:starter`));
+  assert.equal(db.subs.get(STRANGER).plan, "starter");
+  assert.ok(db.subs.get(STRANGER).expires_at);
+  assert.equal(db.users.get(STRANGER).status, "approved");
+  assert.ok(sentTexts().some((t) => /Starter plan activated/.test(t)));
+
+  // Now they can create links.
+  await webhook(env, cbUpdate(STRANGER, "create_new"));
+  await webhook(env, msgUpdate(STRANGER, "https://open.example/a"));
+  await webhook(env, msgUpdate(STRANGER, "https://unlock.example/b"));
+  assert.match(sentTexts().at(-1), /Link created/);
+
+  await webhook(env, msgUpdate(STRANGER, "/myplan"));
+  assert.match(sentTexts().at(-1), /Starter/);
+  assert.match(sentTexts().at(-1), /1 \/ 200/);
+});
+
+test("reject notifies user and grants nothing; missing PAYMENT_DETAILS fallback", async () => {
+  const db = new FakeD1();
+  const env = makeEnv(db); // no PAYMENT_DETAILS
+  await webhook(env, cbUpdate(STRANGER, "plan:pro"));
+  assert.match(sentTexts().at(-1), /contact the administrator/);
+  await webhook(env, photoUpdate(STRANGER));
+  await webhook(env, cbUpdate(ADMIN, `pay:reject:${STRANGER}:pro`));
+  assert.equal(db.subs.size, 0);
+  assert.equal(db.users.has(STRANGER), false);
+  assert.ok(sentTexts().some((t) => /Payment not approved/.test(t)));
+});
+
+test("approved user without subscription cannot create; starter monthly cap; expired blocked", async () => {
+  const db = new FakeD1();
+  const env = makeEnv(db);
+  await webhook(env, msgUpdate(ADMIN, `/adduser ${USER}`));
+  tgCalls = [];
+  await webhook(env, cbUpdate(USER, "create_new"));
+  assert.match(sentTexts().at(-1), /Subscription required/);
+  const kb = tgCalls.at(-1).body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  assert.ok(kb.includes("plan:starter"));
+
+  // Starter at the 200/month cap.
+  await webhook(env, msgUpdate(ADMIN, `/activate ${USER} starter`));
+  for (let i = 0; i < 200; i++) db.seedLink(USER, "https://o.example", "https://u.example");
+  await webhook(env, cbUpdate(USER, "create_new"));
+  assert.match(sentTexts().at(-1), /Monthly limit reached/);
+
+  // Expired pro.
+  db.seedSub(STRANGER, "pro", "2020-01-01 00:00:00");
+  await webhook(env, msgUpdate(ADMIN, `/adduser ${STRANGER}`));
+  await webhook(env, cbUpdate(STRANGER, "create_new"));
+  assert.match(sentTexts().at(-1), /Subscription expired/);
+
+  // Admin is exempt.
+  await webhook(env, cbUpdate(ADMIN, "create_new"));
+  assert.match(sentTexts().at(-1), /Step 1\/2/);
+});
+
+test("/activate and /plan admin commands; lifetime never expires", async () => {
+  const db = new FakeD1();
+  const env = makeEnv(db);
+  await webhook(env, msgUpdate(USER, `/activate ${USER} pro`));
+  assert.match(sentTexts().at(-1), /restricted to the administrator/);
+  await webhook(env, msgUpdate(ADMIN, `/activate ${USER} gold`));
+  assert.match(sentTexts().at(-1), /Usage/);
+  await webhook(env, msgUpdate(ADMIN, `/activate ${USER} lifetime`));
+  assert.equal(db.subs.get(USER).expires_at, null);
+  assert.equal(db.users.get(USER).status, "approved");
+  await webhook(env, msgUpdate(ADMIN, `/plan ${USER}`));
+  assert.match(sentTexts().at(-1), /Lifetime/);
+  assert.match(sentTexts().at(-1), /never \(lifetime\)/);
+  await webhook(env, msgUpdate(USER, "/myplan"));
+  assert.match(sentTexts().at(-1), /unlimited/);
 });

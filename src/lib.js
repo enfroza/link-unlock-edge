@@ -165,3 +165,67 @@ export function gateTimerState(payload, nowSeconds, durationSeconds) {
   if (elapsed >= durationSeconds) return { unlocked: true, retryAfterSeconds: 0 };
   return { unlocked: false, retryAfterSeconds: durationSeconds - elapsed };
 }
+
+// ---------------------------------------------------------------------------
+// Subscriptions (manual bank transfer / eZ Cash, admin-approved).
+// Prices in LKR. No free trial. expires_at NULL means lifetime.
+// ---------------------------------------------------------------------------
+
+export const PLANS = {
+  starter: { name: "Starter", price: 490, monthlyLimit: 200, days: 30 },
+  pro: { name: "Pro", price: 990, monthlyLimit: null, days: 30 },
+  lifetime: { name: "Lifetime", price: 9900, monthlyLimit: null, days: null },
+};
+
+export function isValidPlan(plan) {
+  return Object.hasOwn(PLANS, plan);
+}
+
+/** Parse a D1 TIMESTAMP ("YYYY-MM-DD HH:MM:SS", UTC) or ISO string to ms. */
+export function parseDbTime(value) {
+  if (!value) return null;
+  const ms = Date.parse(String(value).replace(" ", "T") + (String(value).endsWith("Z") ? "" : "Z"));
+  return Number.isNaN(ms) ? null : ms;
+}
+
+export function formatDbTime(ms) {
+  return new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+}
+
+/**
+ * Expiry for activating `plan` at `nowMs`. Monthly plans renew from the
+ * current expiry when it is still in the future (no paid days lost);
+ * lifetime never expires and is never downgraded by a monthly purchase.
+ * Returns a D1 TIMESTAMP string, or null for lifetime.
+ */
+export function computeExpiry(plan, nowMs, current = null) {
+  if (current && current.plan === "lifetime" && !current.expires_at) return null;
+  const def = PLANS[plan];
+  if (!def || def.days === null) return null;
+  const currentMs = current ? parseDbTime(current.expires_at) : null;
+  const base = currentMs && currentMs > nowMs ? currentMs : nowMs;
+  return formatDbTime(base + def.days * 24 * 60 * 60 * 1000);
+}
+
+export function isSubscriptionActive(sub, nowMs) {
+  if (!sub || !isValidPlan(sub.plan)) return false;
+  if (!sub.expires_at) return sub.plan === "lifetime";
+  const exp = parseDbTime(sub.expires_at);
+  return exp !== null && exp > nowMs;
+}
+
+/**
+ * May this user create a link now?
+ * Returns { ok: true } or { ok: false, reason } where reason is one of
+ * "no_subscription" | "expired" | "monthly_limit".
+ */
+export function canCreateLink({ isAdmin, sub, linksThisMonth, nowMs }) {
+  if (isAdmin) return { ok: true };
+  if (!sub) return { ok: false, reason: "no_subscription" };
+  if (!isSubscriptionActive(sub, nowMs)) return { ok: false, reason: "expired" };
+  const limit = PLANS[sub.plan].monthlyLimit;
+  if (limit !== null && linksThisMonth >= limit) {
+    return { ok: false, reason: "monthly_limit", limit };
+  }
+  return { ok: true };
+}

@@ -353,3 +353,49 @@ export async function clearConversation(db, telegramId) {
     .bind(telegramId)
     .run();
 }
+
+// ---- subscriptions ----------------------------------------------------------
+
+export async function getSubscription(db, telegramId) {
+  return db
+    .prepare("SELECT telegram_id, plan, expires_at, updated_at FROM subscriptions WHERE telegram_id = ?")
+    .bind(telegramId)
+    .first();
+}
+
+export async function upsertSubscription(db, telegramId, plan, expiresAt) {
+  await db
+    .prepare(
+      `INSERT INTO subscriptions (telegram_id, plan, expires_at, updated_at)
+       VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+       ON CONFLICT(telegram_id) DO UPDATE SET plan = excluded.plan,
+         expires_at = excluded.expires_at, updated_at = CURRENT_TIMESTAMP`,
+    )
+    .bind(telegramId, plan, expiresAt)
+    .run();
+}
+
+/** Force approved status (used when a paid subscription is activated). */
+export async function ensureApprovedUser(db, target, admin) {
+  await db
+    .prepare(
+      `INSERT INTO approved_users (telegram_id, status, added_by)
+       VALUES (?, 'approved', ?)
+       ON CONFLICT(telegram_id) DO UPDATE SET status = 'approved',
+         added_by = excluded.added_by, updated_at = CURRENT_TIMESTAMP`,
+    )
+    .bind(target, admin)
+    .run();
+}
+
+/** Links created in the current calendar month (UTC, matches created_at). */
+export async function countLinksThisMonth(db, telegramId) {
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM links
+       WHERE telegram_id = ? AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now')`,
+    )
+    .bind(telegramId)
+    .first();
+  return row ? row.n : 0;
+}

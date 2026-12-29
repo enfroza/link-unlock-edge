@@ -5,6 +5,12 @@
 
 import {
   LINKS_PER_PAGE,
+  PLANS,
+  canCreateLink,
+  computeExpiry,
+  isSubscriptionActive,
+  isValidPlan,
+  parseDbTime,
   USERS_PER_PAGE,
   esc,
   pageUrl,
@@ -44,6 +50,7 @@ const S = {
   DELETE_CHOOSE: "delete_choose",
   DELETE_CONFIRM: "delete_confirm",
   ADMIN_ASK: "admin_ask",
+  PAYMENT_SLIP: "payment_slip",
 };
 
 function audit(action, actor, target = "-", result = "ok") {
@@ -82,6 +89,7 @@ function mainMenuKeyboard(userId, adminId) {
     [btn("🆕 Create Link", "create_new")],
     [btn("📋 My Links", "my_links"), btn("🔗 Set Open URL", "set_open_url")],
     [btn("📊 Statistics", "my_stats"), btn("❓ Help", "help")],
+    [btn("💎 Plans", "plans"), btn("🧾 My Plan", "my_plan")],
   ];
   if (userId === adminId) {
     rows.push(
@@ -144,6 +152,24 @@ async function sendOrEdit(env, ctx, text, replyMarkup) {
   await sendMessage(env, ctx.chatId, text, replyMarkup);
 }
 
+function plansKeyboard() {
+  return keyboard([
+    [btn("⭐ Starter — Rs. 490/month", "plan:starter")],
+    [btn("🚀 Pro — Rs. 990/month", "plan:pro")],
+    [btn("♾️ Lifetime — Rs. 9,900", "plan:lifetime")],
+  ]);
+}
+
+function plansText() {
+  return (
+    "💎 <b>Link Unlock Plans</b>\n\n" +
+    "⭐ <b>Starter — Rs. 490/month</b>\n200 links/month, custom timer\n\n" +
+    "🚀 <b>Pro — Rs. 990/month</b>\nUnlimited links, all features\n\n" +
+    "♾️ <b>Lifetime — Rs. 9,900</b>\nPro features forever, pay once\n\n" +
+    "Payment: bank transfer / eZ Cash. Choose a plan below:"
+  );
+}
+
 async function denyAccess(env, ctx) {
   if (ctx.callbackId) {
     await tgApi(env, "answerCallbackQuery", {
@@ -157,11 +183,12 @@ async function denyAccess(env, ctx) {
         message_id: ctx.messageId,
         text: RESTRICTED_TEXT,
         parse_mode: "HTML",
+        reply_markup: plansKeyboard(),
       });
     }
     return;
   }
-  await sendMessage(env, ctx.chatId, RESTRICTED_TEXT);
+  await sendMessage(env, ctx.chatId, RESTRICTED_TEXT, plansKeyboard());
 }
 
 async function denyAdmin(env, ctx) {
@@ -253,6 +280,77 @@ const ACTION_PROMPT = {
   unban: "✅ <b>Unban User</b>",
 };
 
+
+// ---- subscriptions ----------------------------------------------------------
+
+function planLabel(plan) {
+  return PLANS[plan] ? PLANS[plan].name : plan;
+}
+
+async function renderMyPlan(env, userId, adminId) {
+  if (userId === adminId) return "🧾 <b>My Plan</b>\n\n👑 Owner account — unlimited, no subscription needed.";
+  const sub = await store.getSubscription(env.DB, userId);
+  const used = await store.countLinksThisMonth(env.DB, userId);
+  if (!sub) {
+    return `🧾 <b>My Plan</b>\n\nNo active subscription.\nLinks created this month: <b>${used}</b>\n\nTap 💎 Plans to subscribe.`;
+  }
+  const active = isSubscriptionActive(sub, Date.now());
+  const limit = PLANS[sub.plan].monthlyLimit;
+  const lines = [
+    "🧾 <b>My Plan</b>\n",
+    `Plan: <b>${planLabel(sub.plan)}</b> ${active ? "✅ active" : "⛔ expired"}`,
+    sub.expires_at ? `Expires: <b>${esc(sub.expires_at)} UTC</b>` : "Expires: <b>never (lifetime)</b>",
+    `Links this month: <b>${used}${limit === null ? " (unlimited)" : ` / ${limit}`}</b>`,
+  ];
+  if (!active) lines.push("\nRenew via 💎 Plans to create links again.");
+  return lines.join("\n");
+}
+
+/** Activate/renew a subscription and ensure bot access. Returns the row. */
+async function activateSubscription(env, target, plan, admin) {
+  const current = await store.getSubscription(env.DB, target);
+  // A lifetime plan is never downgraded by a monthly purchase.
+  const effectivePlan = current && current.plan === "lifetime" && !current.expires_at ? "lifetime" : plan;
+  const expiresAt = computeExpiry(plan, Date.now(), current);
+  await store.upsertSubscription(env.DB, target, effectivePlan, expiresAt);
+  await store.ensureApprovedUser(env.DB, target, admin);
+  audit("activate_subscription", admin, target, effectivePlan);
+  return { plan: effectivePlan, expiresAt };
+}
+
+function activationText(plan, expiresAt) {
+  return (
+    `✅ <b>${planLabel(plan)} plan activated!</b>\n\n` +
+    (expiresAt ? `Valid until: <b>${esc(expiresAt)} UTC</b>\n\n` : "Valid forever. ♾️\n\n") +
+    "Send /start to open your dashboard and create links."
+  );
+}
+
+/** Gate link creation on an active subscription (admin exempt). */
+async function requireSubscription(env, ctx, adminId) {
+  if (ctx.userId === adminId) return true;
+  const sub = await store.getSubscription(env.DB, ctx.userId);
+  const used = sub && PLANS[sub.plan]?.monthlyLimit !== null
+    ? await store.countLinksThisMonth(env.DB, ctx.userId)
+    : 0;
+  const verdict = canCreateLink({ isAdmin: false, sub, linksThisMonth: used, nowMs: Date.now() });
+  if (verdict.ok) return true;
+  await store.clearConversation(env.DB, ctx.userId);
+  const text =
+    verdict.reason === "monthly_limit"
+      ? `⚠️ <b>Monthly limit reached</b>\n\nYour Starter plan allows ${verdict.limit} links/month and you have used them all.\n\nUpgrade to Pro for unlimited links:`
+      : verdict.reason === "expired"
+        ? "⛔ <b>Subscription expired</b>\n\nRenew your plan to create links again:"
+        : "💎 <b>Subscription required</b>\n\nYou need an active plan to create links. Choose one:";
+  audit("create_link", ctx.userId, "-", verdict.reason);
+  if (ctx.callbackId) {
+    await sendOrEdit(env, ctx, text, plansKeyboard());
+  } else {
+    await sendMessage(env, ctx.chatId, text, plansKeyboard());
+  }
+  return false;
+}
+
 // ---- list renderers ---------------------------------------------------------
 
 async function renderUserList(env, statusFilter, page) {
@@ -339,6 +437,7 @@ export async function handleTelegramUpdate(env, update) {
     chatId: chat.id,
     messageId: callback?.message?.message_id ?? null,
     callbackId: callback?.id ?? null,
+    username: from.username ?? null,
   };
   const db = env.DB;
 
@@ -366,6 +465,95 @@ export async function handleTelegramUpdate(env, update) {
       return;
     }
     if (data === "help") return helpHandler(env, ctx, true);
+
+    // Subscription purchase — available before approval (buying grants it).
+    if (data === "plans") {
+      await sendOrEdit(env, ctx, plansText(), plansKeyboard());
+      return;
+    }
+    if (data === "my_plan") {
+      await sendOrEdit(env, ctx, await renderMyPlan(env, ctx.userId, adminId), plansKeyboard());
+      return;
+    }
+    let pm = data.match(/^plan:(starter|pro|lifetime)$/);
+    if (pm) {
+      const plan = pm[1];
+      if ((await store.getUserStatus(db, ctx.userId)) === "banned") {
+        await tgApi(env, "answerCallbackQuery", {
+          callback_query_id: ctx.callbackId,
+          text: "🚫 This account is banned.",
+          show_alert: true,
+        });
+        return;
+      }
+      await store.setConversation(db, ctx.userId, S.PAYMENT_SLIP, { plan });
+      const details = (env.PAYMENT_DETAILS ?? "").trim();
+      const payText = details
+        ? `🏦 <b>Payment details</b>\n\n<code>${esc(details)}</code>`
+        : "🏦 Payment details are not set up yet — please contact the administrator to pay.";
+      await sendOrEdit(
+        env, ctx,
+        `💎 <b>${planLabel(plan)} — Rs. ${PLANS[plan].price.toLocaleString("en-US")}</b>\n\n` +
+          `${payText}\n\n` +
+          "After paying, <b>send a photo of your payment slip</b> here. " +
+          "Your plan is activated once the administrator approves it.",
+        cancelKeyboard(),
+      );
+      return;
+    }
+    // Admin approves/rejects a payment slip.
+    pm = data.match(/^pay:(approve|reject):(\d{1,19}):(starter|pro|lifetime)$/);
+    if (pm) {
+      if (!(await requireAdmin())) return;
+      const [, decision, rawTarget, plan] = pm;
+      const target = parseTelegramId(rawTarget);
+      await tgApi(env, "answerCallbackQuery", { callback_query_id: ctx.callbackId });
+      if (target === null) return;
+      let caption;
+      if (decision === "approve") {
+        const current = await store.getSubscription(db, target);
+        const updatedMs = current ? parseDbTime(current.updated_at) : null;
+        if (current && current.plan === plan && updatedMs && Date.now() - updatedMs < 120_000
+            && isSubscriptionActive(current, Date.now())) {
+          caption = `ℹ️ Already processed: <code>${target}</code> — ${planLabel(plan)} is active.`;
+        } else {
+          const { plan: effective, expiresAt } = await activateSubscription(env, target, plan, ctx.userId);
+          caption = `✅ Approved: <code>${target}</code> — ${planLabel(effective)}${expiresAt ? ` until ${esc(expiresAt)} UTC` : " (lifetime)"}`;
+          await tgApi(env, "sendMessage", {
+            chat_id: target,
+            text: activationText(effective, expiresAt),
+            parse_mode: "HTML",
+          }).catch(() => {});
+        }
+      } else {
+        audit("reject_payment", ctx.userId, target, plan);
+        caption = `❌ Rejected: <code>${target}</code> — ${planLabel(plan)} payment not approved.`;
+        await tgApi(env, "sendMessage", {
+          chat_id: target,
+          text: "❌ <b>Payment not approved</b>\n\nYour payment slip could not be verified. Please contact the administrator, or send a clear slip photo via /plans.",
+          parse_mode: "HTML",
+        }).catch(() => {});
+      }
+      if (ctx.messageId) {
+        await tgApi(env, "editMessageCaption", {
+          chat_id: ctx.chatId,
+          message_id: ctx.messageId,
+          caption,
+          parse_mode: "HTML",
+        }).catch(() => {});
+      }
+      await sendMessage(env, ctx.chatId, caption);
+      return;
+    }
+
+    if (data === "cancel") {
+      const conv = await store.getConversation(db, ctx.userId);
+      if (conv && conv.state === S.PAYMENT_SLIP) {
+        await store.clearConversation(db, ctx.userId);
+        await sendOrEdit(env, ctx, plansText(), plansKeyboard());
+        return;
+      }
+    }
 
     // Admin callbacks
     if (data.startsWith("adm:")) {
@@ -426,6 +614,7 @@ export async function handleTelegramUpdate(env, update) {
       return;
     }
     if (data === "create_new") {
+      if (!(await requireSubscription(env, ctx, adminId))) return;
       await store.clearConversation(db, ctx.userId);
       const saved = await store.getSavedOpenUrl(db, ctx.userId);
       await store.setConversation(db, ctx.userId, S.CREATE_OPEN, {});
@@ -588,6 +777,36 @@ export async function handleTelegramUpdate(env, update) {
     return;
   }
 
+  // ---------- payment slip photo ----------
+  if (message && Array.isArray(message.photo) && message.photo.length) {
+    const conv = await store.getConversation(db, ctx.userId);
+    if (!conv || conv.state !== S.PAYMENT_SLIP || !isValidPlan(conv.data.plan)) {
+      await sendMessage(env, ctx.chatId, "💎 Choose a plan first with /plans, then send your payment slip photo.", plansKeyboard());
+      return;
+    }
+    const plan = conv.data.plan;
+    await store.clearConversation(db, ctx.userId);
+    const fileId = message.photo[message.photo.length - 1].file_id;
+    const who = ctx.username ? `@${esc(ctx.username)} · ` : "";
+    await tgApi(env, "sendPhoto", {
+      chat_id: adminId,
+      photo: fileId,
+      caption:
+        `🧾 <b>Payment slip</b>\n\nUser: ${who}<code>${ctx.userId}</code>\n` +
+        `Plan: <b>${planLabel(plan)} — Rs. ${PLANS[plan].price.toLocaleString("en-US")}</b>`,
+      parse_mode: "HTML",
+      reply_markup: keyboard([
+        [btn("✅ Approve", `pay:approve:${ctx.userId}:${plan}`), btn("❌ Reject", `pay:reject:${ctx.userId}:${plan}`)],
+      ]),
+    });
+    audit("payment_slip", ctx.userId, "-", plan);
+    await sendMessage(
+      env, ctx.chatId,
+      "🧾 <b>Slip received!</b>\n\nThe administrator will verify it and your plan will be activated shortly. You will get a message here once approved.",
+    );
+    return;
+  }
+
   // ---------- text messages ----------
   if (!message || typeof message.text !== "string") return;
   const text = message.text.trim();
@@ -599,15 +818,66 @@ export async function handleTelegramUpdate(env, update) {
     if (cmd === "/start") {
       await store.clearConversation(db, ctx.userId);
       if (!(await store.isAuthorized(db, ctx.userId, adminId))) {
-        await sendMessage(env, ctx.chatId, RESTRICTED_TEXT);
+        await sendMessage(env, ctx.chatId, RESTRICTED_TEXT, plansKeyboard());
         return;
       }
       await sendMessage(env, ctx.chatId, WELCOME_TEXT, menu());
       return;
     }
     if (cmd === "/help") return helpHandler(env, ctx, false);
+    if (cmd === "/plans") {
+      await sendMessage(env, ctx.chatId, plansText(), plansKeyboard());
+      return;
+    }
+    if (cmd === "/myplan") {
+      await sendMessage(env, ctx.chatId, await renderMyPlan(env, ctx.userId, adminId), plansKeyboard());
+      return;
+    }
+    if (cmd === "/activate") {
+      if (!(await requireAdmin())) return;
+      const target = args.length === 2 ? parseTelegramId(args[0]) : null;
+      const plan = (args[1] ?? "").toLowerCase();
+      if (target === null || !isValidPlan(plan)) {
+        await sendMessage(env, ctx.chatId, "Usage: <code>/activate &lt;telegram_id&gt; &lt;starter|pro|lifetime&gt;</code>");
+        return;
+      }
+      if (target === adminId) {
+        await sendMessage(env, ctx.chatId, OWNER_TEXT);
+        return;
+      }
+      const { plan: effective, expiresAt } = await activateSubscription(env, target, plan, ctx.userId);
+      await tgApi(env, "sendMessage", {
+        chat_id: target,
+        text: activationText(effective, expiresAt),
+        parse_mode: "HTML",
+      }).catch(() => {});
+      await sendMessage(
+        env, ctx.chatId,
+        `✅ <code>${target}</code> activated on <b>${planLabel(effective)}</b>${expiresAt ? ` until <b>${esc(expiresAt)} UTC</b>` : " (lifetime)"}.`,
+      );
+      return;
+    }
+    if (cmd === "/plan") {
+      if (!(await requireAdmin())) return;
+      const target = args.length === 1 ? parseTelegramId(args[0]) : null;
+      if (target === null) {
+        await sendMessage(env, ctx.chatId, "Usage: <code>/plan &lt;telegram_id&gt;</code>");
+        return;
+      }
+      const status = await store.getUserStatus(db, target);
+      await sendMessage(
+        env, ctx.chatId,
+        `👤 <code>${target}</code> · status: ${status ? STATUS_LABEL[status] : "❔ none"}\n\n` +
+          (await renderMyPlan(env, target, adminId)),
+      );
+      return;
+    }
     if (cmd === "/cancel") {
-      if (!(await requireApproved())) return;
+      if (!(await store.isAuthorized(db, ctx.userId, adminId))) {
+        await store.clearConversation(db, ctx.userId);
+        await sendMessage(env, ctx.chatId, "❌ Cancelled.", plansKeyboard());
+        return;
+      }
       await store.clearConversation(db, ctx.userId);
       await sendMessage(env, ctx.chatId, "❌ Cancelled.", menu());
       return;
@@ -703,6 +973,15 @@ export async function handleTelegramUpdate(env, update) {
     // Unknown command falls through to stray handling below.
   }
 
+  // Text while awaiting a payment slip: remind and keep the state.
+  {
+    const conv = await store.getConversation(db, ctx.userId);
+    if (conv && conv.state === S.PAYMENT_SLIP) {
+      await sendMessage(env, ctx.chatId, "🧾 Please send a <b>photo</b> of your payment slip, or tap Cancel.", cancelKeyboard());
+      return;
+    }
+  }
+
   // Conversation steps / stray text — approved users only, checked fresh.
   if (!(await requireApproved())) return;
   const conv = await store.getConversation(db, ctx.userId);
@@ -739,6 +1018,7 @@ export async function handleTelegramUpdate(env, update) {
         await sendMessage(env, ctx.chatId, `⚠️ ${error}\nPlease send the Unlock Link URL again.`, cancelKeyboard());
         return;
       }
+      if (!(await requireSubscription(env, ctx, adminId))) return;
       const linkId = await store.createLink(db, ctx.userId, openUrl, unlockUrl, adminId);
       await store.clearConversation(db, ctx.userId);
       if (linkId === null) {
@@ -890,7 +1170,9 @@ async function helpHandler(env, ctx, viaCallback) {
       "📋 <b>My Links</b> — view, edit or delete your own links\n" +
       "🔗 <b>Set Open URL</b> — save the Open URL reused for new links\n" +
       "📊 <b>Statistics</b> — your link counts\n\n" +
-      "Commands: /start, /help, /cancel";
+      "💎 <b>Plans</b> — subscribe or renew (bank transfer / eZ Cash)\n" +
+      "🧾 <b>My Plan</b> — your plan, expiry and monthly usage\n\n" +
+      "Commands: /start, /help, /cancel, /plans, /myplan";
     if (ctx.userId === adminId) {
       text +=
         "\n\n<b>Administrator commands</b>\n" +
@@ -899,6 +1181,8 @@ async function helpHandler(env, ctx, viaCallback) {
         "/users [approved|removed|banned|all] [page] — list users\n" +
         "/userinfo &lt;telegram_id&gt; — user details\n" +
         "/ban &lt;telegram_id&gt; · /unban &lt;telegram_id&gt;\n" +
+        "/activate &lt;telegram_id&gt; &lt;starter|pro|lifetime&gt; — activate a subscription\n" +
+        "/plan &lt;telegram_id&gt; — view a user's plan\n" +
         "/stats — system statistics\n" +
         "/alllinks [page] — inspect all links";
     }
@@ -908,7 +1192,7 @@ async function helpHandler(env, ctx, viaCallback) {
       "🔒 <b>Link Unlock — private bot</b>\n\n" +
       "This bot is invitation-only. To request access, send the administrator your Telegram ID:\n" +
       `<code>${ctx.userId}</code>\n\n` +
-      "Once you are approved, send /start to open your dashboard.";
+      "Or subscribe directly: send /plans, pay by bank transfer / eZ Cash, and send your slip photo.";
     markup = undefined;
   }
   if (viaCallback) {
