@@ -11,6 +11,8 @@ import {
   isSubscriptionActive,
   isValidPlan,
   parseDbTime,
+  paymentReminderText,
+  selectReminders,
   USERS_PER_PAGE,
   esc,
   pageUrl,
@@ -225,6 +227,78 @@ async function actionAdd(env, raw, admin) {
     return `✅ User ${ident} re-approved.\nAccess restored to their ${links} existing link(s) and saved settings.`;
   }
   return `✅ User ${ident} approved.`;
+}
+
+// ---- add user with plan selection ------------------------------------------
+// After the admin sends an ID, they pick a plan (or approve-only) before
+// anything is granted. Callback: adm:addplan:<telegram_id>:<plan|none>
+
+function addPlanKeyboard(target) {
+  return keyboard([
+    [btn("⭐ Starter — Rs. 490/month", `adm:addplan:${target}:starter`)],
+    [btn("🚀 Pro — Rs. 990/month", `adm:addplan:${target}:pro`)],
+    [btn("♾️ Lifetime — Rs. 9,900", `adm:addplan:${target}:lifetime`)],
+    [btn("✅ No plan — approve only", `adm:addplan:${target}:none`)],
+    [btn("🏠 Main Menu", "main_menu")],
+  ]);
+}
+
+/**
+ * Validate an add-user target and render the plan picker.
+ * Returns { text, markup } — markup is null for owner/banned/invalid.
+ */
+async function renderAddPlanPrompt(env, raw) {
+  const target = parseTelegramId(raw);
+  if (target === null) return { text: INVALID_ID_TEXT, markup: null };
+  if (target === env.ADMIN_ID_NUM) return { text: OWNER_TEXT, markup: null };
+  const status = await store.getUserStatus(env.DB, target);
+  if (status === "banned") {
+    return {
+      text: `🚫 User <code>${target}</code> is banned. Use /unban first, then add them again.`,
+      markup: null,
+    };
+  }
+  const sub = await store.getSubscription(env.DB, target);
+  const lines = [`➕ <b>Add User</b> <code>${target}</code>\n`];
+  if (status === "approved") lines.push("Already approved — picking a plan assigns/extends their subscription.");
+  else if (status === "removed") lines.push("Previously removed — access will be restored.");
+  if (sub) {
+    lines.push(
+      `Current plan: <b>${planLabel(sub.plan)}</b>` +
+        (sub.expires_at ? ` until ${esc(sub.expires_at)} UTC` : " (lifetime)"),
+    );
+  }
+  lines.push("\nChoose a plan to activate, or approve without a plan:");
+  return { text: lines.join("\n"), markup: addPlanKeyboard(target) };
+}
+
+/** Apply the admin's plan choice from the add-user picker. Returns admin text. */
+async function applyAddPlan(env, target, choice, admin) {
+  if (target === env.ADMIN_ID_NUM) return OWNER_TEXT;
+  const status = await store.getUserStatus(env.DB, target);
+  if (status === "banned") {
+    return `🚫 User <code>${target}</code> is banned. Use /unban first, then add them again.`;
+  }
+  if (choice === "none") return actionAdd(env, String(target), admin);
+  // Guard against double-taps extending the plan twice.
+  const current = await store.getSubscription(env.DB, target);
+  const updatedMs = current ? parseDbTime(current.updated_at) : null;
+  if (current && current.plan === choice && updatedMs && Date.now() - updatedMs < 120_000
+      && isSubscriptionActive(current, Date.now())) {
+    return `ℹ️ Already processed: <code>${target}</code> — ${planLabel(choice)} is active` +
+      (current.expires_at ? ` until ${esc(current.expires_at)} UTC.` : " (lifetime).");
+  }
+  const { plan: effective, expiresAt } = await activateSubscription(env, target, choice, admin);
+  await tgApi(env, "sendMessage", {
+    chat_id: target,
+    text: "✅ <b>You have been approved.</b>\n\n" + activationText(effective, expiresAt),
+    parse_mode: "HTML",
+  }).catch(() => {});
+  const verb = status === "approved" ? "plan updated" : status === "removed" ? "re-approved" : "approved";
+  return (
+    `✅ User <code>${target}</code> ${verb} with <b>${planLabel(effective)}</b>` +
+    (expiresAt ? ` until <b>${esc(expiresAt)} UTC</b>.` : " (lifetime).")
+  );
 }
 
 async function actionRemove(env, raw, admin) {
@@ -585,6 +659,17 @@ export async function handleTelegramUpdate(env, update) {
         );
         return;
       }
+      m = data.match(/^adm:addplan:(\d{1,19}):(starter|pro|lifetime|none)$/);
+      if (m) {
+        const target = parseTelegramId(m[1]);
+        if (target === null) {
+          await sendOrEdit(env, ctx, INVALID_ID_TEXT, menu());
+          return;
+        }
+        const resultText = await applyAddPlan(env, target, m[2], ctx.userId);
+        await sendOrEdit(env, ctx, resultText, menu());
+        return;
+      }
       m = data.match(/^adm:users:(approved|removed|banned|all):(\d{1,6})$/);
       if (m) {
         const { text, markup } = await renderUserList(env, m[1], Number(m[2]));
@@ -915,6 +1000,11 @@ export async function handleTelegramUpdate(env, update) {
         await sendMessage(env, ctx.chatId, `Usage: <code>${esc(usage)}</code>`);
         return;
       }
+      if (action === "add") {
+        const { text: promptText, markup } = await renderAddPlanPrompt(env, args[0]);
+        await sendMessage(env, ctx.chatId, promptText, markup ?? menu());
+        return;
+      }
       await sendMessage(env, ctx.chatId, await ADMIN_ACTIONS[action](env, args[0], ctx.userId));
       return;
     }
@@ -1167,6 +1257,11 @@ export async function handleTelegramUpdate(env, update) {
         await sendMessage(env, ctx.chatId, WELCOME_TEXT, menu());
         return;
       }
+      if (action === "add") {
+        const { text: promptText, markup } = await renderAddPlanPrompt(env, text);
+        await sendMessage(env, ctx.chatId, promptText, markup ?? menu());
+        return;
+      }
       const resultText = await ADMIN_ACTIONS[action](env, text, ctx.userId);
       await sendMessage(env, ctx.chatId, resultText, menu());
       return;
@@ -1176,6 +1271,33 @@ export async function handleTelegramUpdate(env, update) {
       await sendMessage(env, ctx.chatId, "Use the buttons above, or /cancel to stop.", cancelKeyboard());
       return;
   }
+}
+
+/**
+ * Daily cron: remind monthly subscribers 3 days before, 1 day before, on
+ * the expiry day, and 1 day after expiry (UTC calendar dates, so each
+ * reminder fires exactly once). Returns { checked, sent }.
+ */
+export async function sendPaymentReminders(env, nowMs = Date.now()) {
+  const rows = await store.listSubscriptionsForReminders(env.DB);
+  const due = selectReminders(rows, nowMs);
+  let sent = 0;
+  for (const sub of due) {
+    try {
+      await tgApi(env, "sendMessage", {
+        chat_id: sub.telegram_id,
+        text: paymentReminderText(sub, sub.daysLeft),
+        parse_mode: "HTML",
+        reply_markup: plansKeyboard(),
+      });
+      sent += 1;
+      audit("payment_reminder", "cron", sub.telegram_id, `${sub.plan}:${sub.daysLeft}d`);
+    } catch (err) {
+      console.error(`payment reminder to ${sub.telegram_id} failed:`, err?.message ?? err);
+    }
+  }
+  console.log(`cron | payment reminders checked=${rows.length} due=${due.length} sent=${sent}`);
+  return { checked: rows.length, sent };
 }
 
 async function helpHandler(env, ctx, viaCallback) {
@@ -1195,7 +1317,7 @@ async function helpHandler(env, ctx, viaCallback) {
     if (ctx.userId === adminId) {
       text +=
         "\n\n<b>Administrator commands</b>\n" +
-        "/adduser &lt;telegram_id&gt; — approve a user\n" +
+        "/adduser &lt;telegram_id&gt; — approve a user and pick their plan\n" +
         "/removeuser &lt;telegram_id&gt; — revoke access (data is kept)\n" +
         "/users [approved|removed|banned|all] [page] — list users\n" +
         "/userinfo &lt;telegram_id&gt; — user details\n" +

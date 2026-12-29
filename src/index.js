@@ -11,6 +11,7 @@
 //   POST /api/unlock/{id}       { token } -> { unlockUrl } only after the
 //                               server-enforced timer has elapsed
 //   POST /telegram/webhook      Telegram updates (secret-token header)
+//   scheduled()                 daily cron: subscription payment reminders
 //
 // Compatibility note: the old FastAPI /api/config/{id} returned unlockUrl in
 // the same response (client-side timer only — trivially bypassable). The
@@ -26,7 +27,7 @@ import {
 } from "./lib.js";
 import { getLinkPublic } from "./db.js";
 import { faviconSvg, gatePageHtml, landingPageHtml, legalPageHtml, manifestJson } from "./gate.js";
-import { handleTelegramUpdate } from "./telegram.js";
+import { handleTelegramUpdate, sendPaymentReminders } from "./telegram.js";
 
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
@@ -252,8 +253,26 @@ export async function handleRequest(request, env) {
   return jsonResponse({ detail: "Not found" }, 404);
 }
 
+/** Cron entrypoint (daily, see wrangler.toml [triggers]): payment reminders. */
+export async function handleScheduled(env, nowMs = Date.now()) {
+  const adminId = parseTelegramId(env.ADMIN_ID);
+  const runtimeEnv = {
+    ...env,
+    ADMIN_ID_NUM: adminId ?? 0,
+    FRONTEND_BASE_URL: (env.FRONTEND_BASE_URL ?? "https://link.kodez.dev").replace(/\/+$/, ""),
+  };
+  return sendPaymentReminders(runtimeEnv, nowMs);
+}
+
 export default {
   fetch(request, env) {
     return handleRequest(request, env);
+  },
+  scheduled(event, env, ctx) {
+    const work = handleScheduled(env, event?.scheduledTime ?? Date.now()).catch((err) => {
+      console.error("scheduled handler error:", err?.stack ?? err);
+    });
+    if (ctx?.waitUntil) ctx.waitUntil(work);
+    return work;
   },
 };

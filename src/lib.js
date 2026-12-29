@@ -229,3 +229,55 @@ export function canCreateLink({ isAdmin, sub, linksThisMonth, nowMs }) {
   }
   return { ok: true };
 }
+
+// ---------------------------------------------------------------------------
+// Payment reminders (daily cron). Date-exact matching on UTC calendar dates
+// makes each reminder fire once: 3 days before, 1 day before, on the expiry
+// day, and 1 day after expiry. Monthly plans only; lifetime never reminds.
+// ---------------------------------------------------------------------------
+
+export const REMINDER_DAYS_LEFT = [3, 1, 0, -1];
+
+function utcMidnightMs(ms) {
+  const d = new Date(ms);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+/**
+ * Whole UTC calendar days from `nowMs`'s date to the subscription expiry
+ * date (negative once expired), or null when no reminder is due
+ * (lifetime / no expiry / not a reminder day).
+ */
+export function reminderDaysLeft(sub, nowMs) {
+  if (!sub || !isValidPlan(sub.plan) || PLANS[sub.plan].days === null) return null;
+  const expMs = parseDbTime(sub.expires_at);
+  if (expMs === null) return null;
+  const diff = Math.round((utcMidnightMs(expMs) - utcMidnightMs(nowMs)) / 86400000);
+  return REMINDER_DAYS_LEFT.includes(diff) ? diff : null;
+}
+
+/** Pick the subscriptions due a reminder on `nowMs`'s UTC date. */
+export function selectReminders(subs, nowMs) {
+  const due = [];
+  for (const sub of subs ?? []) {
+    const daysLeft = reminderDaysLeft(sub, nowMs);
+    if (daysLeft !== null) due.push({ ...sub, daysLeft });
+  }
+  return due;
+}
+
+export function paymentReminderText(sub, daysLeft) {
+  const def = PLANS[sub.plan];
+  const when =
+    daysLeft === 3 ? "expires in <b>3 days</b>"
+    : daysLeft === 1 ? "expires <b>tomorrow</b>"
+    : daysLeft === 0 ? "expires <b>today</b>"
+    : "<b>expired yesterday</b>";
+  return (
+    `⏰ <b>Payment reminder</b>\n\n` +
+    `Your <b>${def.name}</b> plan ${when} (${esc(sub.expires_at)} UTC).\n\n` +
+    `To renew (Rs. ${def.price.toLocaleString("en-US")}/month), send /plans, ` +
+    "pay by bank transfer / eZ Cash, and send your payment slip photo. " +
+    "Your plan continues from the current expiry date — no paid days are lost."
+  );
+}

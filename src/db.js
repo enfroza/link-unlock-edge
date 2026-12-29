@@ -399,3 +399,21 @@ export async function countLinksThisMonth(db, telegramId) {
     .first();
   return row ? row.n : 0;
 }
+
+/**
+ * Monthly subscriptions of approved users whose expiry date is inside the
+ * reminder window (yesterday .. +3 days, UTC). Exact reminder days are
+ * picked in JS (selectReminders) so the rule stays unit-testable.
+ */
+export async function listSubscriptionsForReminders(db) {
+  const { results } = await db
+    .prepare(
+      `SELECT s.telegram_id, s.plan, s.expires_at, s.updated_at
+       FROM subscriptions s
+       JOIN approved_users u ON u.telegram_id = s.telegram_id AND u.status = 'approved'
+       WHERE s.expires_at IS NOT NULL AND s.plan IN ('starter', 'pro')
+         AND date(s.expires_at) BETWEEN date('now', '-1 day') AND date('now', '+3 days')`,
+    )
+    .all();
+  return results;
+}

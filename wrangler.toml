@@ -24,6 +24,11 @@ database_name = "link-unlock-db"
 database_id = "aa29cc1a-c4ad-4ed0-a2b2-1669cc6448b7"
 migrations_dir = "migrations"
 
+# Daily payment reminders: 03:30 UTC = 09:00 Asia/Colombo.
+# Activates automatically on deploy (Workers Builds / wrangler deploy).
+[triggers]
+crons = ["30 3 * * *"]
+
 # Custom domain (optional, after the zone is on Cloudflare):
 # Uncomment to serve the Worker at https://link.kodez.dev
 # routes = [

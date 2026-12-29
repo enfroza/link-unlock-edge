@@ -12,8 +12,11 @@ import {
   canCreateLink,
   computeExpiry,
   isSubscriptionActive,
+  reminderDaysLeft,
+  selectReminders,
+  paymentReminderText,
 } from "../src/lib.js";
-import { handleRequest } from "../src/index.js";
+import worker, { handleRequest, handleScheduled } from "../src/index.js";
 
 // ---------------------------------------------------------------------------
 // In-memory fake D1: implements just the queries src/db.js issues.
@@ -75,6 +78,11 @@ class FakeD1 {
     if (sql.includes("strftime('%Y-%m', created_at)")) {
       const ym = new Date().toISOString().slice(0, 7);
       return [{ n: this.links.filter((l) => l.telegram_id === p[0] && l.created_at.startsWith(ym)).length }];
+    }
+    if (sql.includes("FROM subscriptions s")) {
+      return [...this.subs.values()]
+        .filter((sub) => sub.expires_at && this.authorized(sub.telegram_id))
+        .map((sub) => ({ ...sub }));
     }
     if (sql.startsWith("SELECT telegram_id, plan, expires_at, updated_at FROM subscriptions")) {
       const sub = this.subs.get(p[0]);
@@ -302,6 +310,11 @@ async function webhook(env, update, secret = "wh-secret") {
     env,
   );
 }
+/** /adduser now shows a plan picker; tap a choice (default approve-only). */
+async function addUser(env, id, choice = "none") {
+  await webhook(env, msgUpdate(ADMIN, `/adduser ${id}`));
+  await webhook(env, cbUpdate(ADMIN, `adm:addplan:${id}:${choice}`));
+}
 function sentTexts() {
   return tgCalls.filter((c) => c.method === "sendMessage" || c.method === "editMessageText")
     .map((c) => c.body.text);
@@ -474,8 +487,17 @@ test("unauthorized user is restricted; admin approves; user creates link", async
   // Admin approves USER
   tgCalls = [];
   await webhook(env, msgUpdate(ADMIN, `/adduser ${USER}`));
+  assert.match(sentTexts().at(-1), /Choose a plan/);
+  assert.equal(db.users.has(USER), false); // nothing granted before the tap
+  const picker = tgCalls.at(-1).body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+  assert.deepEqual(picker.slice(0, 4), [
+    `adm:addplan:${USER}:starter`, `adm:addplan:${USER}:pro`,
+    `adm:addplan:${USER}:lifetime`, `adm:addplan:${USER}:none`,
+  ]);
+  await webhook(env, cbUpdate(ADMIN, `adm:addplan:${USER}:none`));
   assert.match(sentTexts().at(-1), /approved/);
   assert.equal(db.users.get(USER).status, "approved");
+  assert.equal(db.subs.has(USER), false);
 
   // USER creates a link through the conversation (needs a subscription)
   await webhook(env, msgUpdate(ADMIN, `/activate ${USER} starter`));
@@ -497,7 +519,7 @@ test("unauthorized user is restricted; admin approves; user creates link", async
 test("removed user loses bot access but public link keeps working; re-add restores", async () => {
   const db = new FakeD1();
   const env = makeEnv(db);
-  await webhook(env, msgUpdate(ADMIN, `/adduser ${USER}`));
+  await addUser(env, USER);
   await webhook(env, msgUpdate(ADMIN, `/activate ${USER} pro`));
   await webhook(env, cbUpdate(USER, "create_new"));
   await webhook(env, msgUpdate(USER, "https://open.example/a"));
@@ -514,7 +536,7 @@ test("removed user loses bot access but public link keeps working; re-add restor
   assert.equal(cfg.status, 200);
 
   // Re-approve restores access to existing links
-  await webhook(env, msgUpdate(ADMIN, `/adduser ${USER}`));
+  await addUser(env, USER);
   assert.match(sentTexts().at(-1), /re-approved/);
   await webhook(env, cbUpdate(USER, "my_links"));
   assert.match(sentTexts().at(-1), /Your Links/);
@@ -529,7 +551,7 @@ test("ban/unban flow and owner protection", async () => {
   assert.match(sentTexts().at(-1), /banned\. Use \/unban first/);
   await webhook(env, msgUpdate(ADMIN, `/unban ${STRANGER}`));
   assert.match(sentTexts().at(-1), /Ban lifted/);
-  await webhook(env, msgUpdate(ADMIN, `/adduser ${STRANGER}`));
+  await addUser(env, STRANGER);
   assert.match(sentTexts().at(-1), /re-approved|approved/);
 
   await webhook(env, msgUpdate(ADMIN, `/ban ${ADMIN}`));
@@ -541,9 +563,9 @@ test("ban/unban flow and owner protection", async () => {
 test("edit/delete enforce ownership", async () => {
   const db = new FakeD1();
   const env = makeEnv(db);
-  await webhook(env, msgUpdate(ADMIN, `/adduser ${USER}`));
+  await addUser(env, USER);
   await webhook(env, msgUpdate(ADMIN, `/activate ${USER} pro`));
-  await webhook(env, msgUpdate(ADMIN, `/adduser ${STRANGER}`));
+  await addUser(env, STRANGER);
   const id = db.seedLink(USER, "https://open.example/a", "https://unlock.example/b");
 
   // Stranger (approved, but not owner) cannot edit USER's link
@@ -575,7 +597,7 @@ test("edit/delete enforce ownership", async () => {
 test("admin stats/users/alllinks render", async () => {
   const db = new FakeD1();
   const env = makeEnv(db);
-  await webhook(env, msgUpdate(ADMIN, `/adduser ${USER}`));
+  await addUser(env, USER);
   db.seedLink(USER, "https://open.example/a", "https://unlock.example/b");
   await webhook(env, msgUpdate(ADMIN, "/stats"));
   assert.match(sentTexts().at(-1), /System Statistics/);
@@ -727,7 +749,7 @@ test("reject notifies user and grants nothing; missing PAYMENT_DETAILS fallback"
 test("approved user without subscription cannot create; starter monthly cap; expired blocked", async () => {
   const db = new FakeD1();
   const env = makeEnv(db);
-  await webhook(env, msgUpdate(ADMIN, `/adduser ${USER}`));
+  await addUser(env, USER);
   tgCalls = [];
   await webhook(env, cbUpdate(USER, "create_new"));
   assert.match(sentTexts().at(-1), /Subscription required/);
@@ -742,7 +764,7 @@ test("approved user without subscription cannot create; starter monthly cap; exp
 
   // Expired pro.
   db.seedSub(STRANGER, "pro", "2020-01-01 00:00:00");
-  await webhook(env, msgUpdate(ADMIN, `/adduser ${STRANGER}`));
+  await addUser(env, STRANGER);
   await webhook(env, cbUpdate(STRANGER, "create_new"));
   assert.match(sentTexts().at(-1), /Subscription expired/);
 
@@ -766,4 +788,130 @@ test("/activate and /plan admin commands; lifetime never expires", async () => {
   assert.match(sentTexts().at(-1), /never \(lifetime\)/);
   await webhook(env, msgUpdate(USER, "/myplan"));
   assert.match(sentTexts().at(-1), /unlimited/);
+});
+
+// ---------------------------------------------------------------------------
+// Add user with plan selection + payment reminders
+// ---------------------------------------------------------------------------
+test("add user: plan picker activates subscription; button flow; already-approved extend", async () => {
+  const db = new FakeD1();
+  const env = makeEnv(db);
+
+  // Command flow: pick Starter -> approved + subscription + user notified.
+  await webhook(env, msgUpdate(ADMIN, `/adduser ${USER}`));
+  assert.match(sentTexts().at(-1), /Choose a plan/);
+  // Non-admin cannot tap the picker.
+  await webhook(env, cbUpdate(USER, `adm:addplan:${USER}:pro`));
+  assert.equal(db.users.has(USER), false);
+  assert.equal(db.subs.has(USER), false);
+
+  tgCalls = [];
+  await webhook(env, cbUpdate(ADMIN, `adm:addplan:${USER}:starter`));
+  assert.match(sentTexts().at(-1), /approved with <b>Starter<\/b>/);
+  assert.equal(db.users.get(USER).status, "approved");
+  assert.equal(db.subs.get(USER).plan, "starter");
+  assert.ok(db.subs.get(USER).expires_at);
+  assert.ok(tgCalls.some((c) => c.body.chat_id === USER && /Starter plan activated/.test(c.body.text ?? "")));
+  const firstExpiry = db.subs.get(USER).expires_at;
+
+  // Double-tap does not extend twice.
+  await webhook(env, cbUpdate(ADMIN, `adm:addplan:${USER}:starter`));
+  assert.match(sentTexts().at(-1), /Already processed/);
+  assert.equal(db.subs.get(USER).expires_at, firstExpiry);
+
+  // Already approved: picker still offered, choosing Pro switches plan.
+  await webhook(env, msgUpdate(ADMIN, `/adduser ${USER}`));
+  assert.match(sentTexts().at(-1), /Already approved/);
+  assert.match(sentTexts().at(-1), /Current plan: <b>Starter<\/b>/);
+  await webhook(env, cbUpdate(ADMIN, `adm:addplan:${USER}:pro`));
+  assert.match(sentTexts().at(-1), /plan updated with <b>Pro<\/b>/);
+  assert.equal(db.subs.get(USER).plan, "pro");
+
+  // Button flow: Add User -> send ID -> picker -> Lifetime.
+  await webhook(env, cbUpdate(ADMIN, "adm:ask:add"));
+  await webhook(env, msgUpdate(ADMIN, String(STRANGER)));
+  assert.match(sentTexts().at(-1), /Choose a plan/);
+  await webhook(env, cbUpdate(ADMIN, `adm:addplan:${STRANGER}:lifetime`));
+  assert.match(sentTexts().at(-1), /approved with <b>Lifetime<\/b> \(lifetime\)/);
+  assert.equal(db.subs.get(STRANGER).expires_at, null);
+  assert.equal(db.users.get(STRANGER).status, "approved");
+
+  // Owner and banned targets get no picker.
+  await webhook(env, msgUpdate(ADMIN, `/adduser ${ADMIN}`));
+  assert.match(sentTexts().at(-1), /owner account/);
+  await webhook(env, msgUpdate(ADMIN, `/ban ${STRANGER}`));
+  await webhook(env, msgUpdate(ADMIN, `/adduser ${STRANGER}`));
+  assert.match(sentTexts().at(-1), /banned\. Use \/unban first/);
+  // Even a stale picker tap cannot grant a banned user a plan.
+  await webhook(env, cbUpdate(ADMIN, `adm:addplan:${STRANGER}:pro`));
+  assert.match(sentTexts().at(-1), /banned/);
+  assert.equal(db.subs.get(STRANGER).plan, "lifetime");
+});
+
+test("reminder date maths: 3d / 1d / today / yesterday only, monthly only", () => {
+  const now = Date.parse("2026-12-29T03:30:00Z"); // cron time
+  const sub = (plan, expires_at) => ({ telegram_id: 1, plan, expires_at });
+  assert.equal(reminderDaysLeft(sub("starter", "2027-01-01 10:00:00"), now), 3);
+  assert.equal(reminderDaysLeft(sub("pro", "2026-12-30 23:59:59"), now), 1);
+  assert.equal(reminderDaysLeft(sub("pro", "2026-12-29 00:00:00"), now), 0);
+  assert.equal(reminderDaysLeft(sub("starter", "2026-12-28 12:00:00"), now), -1);
+  assert.equal(reminderDaysLeft(sub("pro", "2026-12-31 00:00:00"), now), null); // 2 days: no reminder
+  assert.equal(reminderDaysLeft(sub("pro", "2026-12-27 00:00:00"), now), null); // expired 2d ago: done
+  assert.equal(reminderDaysLeft(sub("lifetime", null), now), null);
+  assert.equal(reminderDaysLeft(sub("pro", null), now), null);
+  assert.equal(reminderDaysLeft(null, now), null);
+
+  const due = selectReminders([
+    sub("starter", "2027-01-01 00:00:00"),
+    sub("pro", "2026-12-31 00:00:00"),
+    sub("lifetime", null),
+  ], now);
+  assert.equal(due.length, 1);
+  assert.equal(due[0].daysLeft, 3);
+
+  assert.match(paymentReminderText(sub("starter", "2027-01-01 00:00:00"), 3), /expires in <b>3 days<\/b>/);
+  assert.match(paymentReminderText(sub("pro", "2026-12-28 00:00:00"), -1), /expired yesterday/);
+  assert.match(paymentReminderText(sub("pro", "2026-12-29 00:00:00"), 0), /\/plans/);
+  assert.match(paymentReminderText(sub("pro", "2026-12-29 00:00:00"), 0), /eZ Cash/);
+});
+
+test("scheduled cron sends reminders only to due approved monthly subscribers", async () => {
+  const db = new FakeD1();
+  const env = makeEnv(db);
+  const now = Date.parse("2026-12-29T03:30:00Z");
+  const seed = (id, plan, expires_at, status = "approved") => {
+    db.users.set(id, { telegram_id: id, status, added_at: "2026-12-01 00:00:00", updated_at: "2026-12-01 00:00:00", added_by: ADMIN });
+    db.seedSub(id, plan, expires_at);
+  };
+  seed(401, "starter", "2027-01-01 09:00:00"); // 3 days
+  seed(402, "pro", "2026-12-30 09:00:00");     // tomorrow
+  seed(403, "starter", "2026-12-29 09:00:00"); // today
+  seed(404, "pro", "2026-12-28 09:00:00");     // expired yesterday
+  seed(405, "pro", "2026-12-31 09:00:00");     // 2 days: skip
+  seed(406, "lifetime", null);                 // lifetime: skip
+  seed(407, "pro", "2026-12-20 09:00:00");     // long expired: skip
+  seed(408, "pro", "2026-12-30 09:00:00", "banned"); // banned: skip
+
+  tgCalls = [];
+  const result = await handleScheduled(env, now);
+  assert.equal(result.sent, 4);
+  const reminded = tgCalls.filter((c) => c.method === "sendMessage").map((c) => c.body.chat_id).sort();
+  assert.deepEqual(reminded, [401, 402, 403, 404]);
+  const texts = Object.fromEntries(
+    tgCalls.filter((c) => c.method === "sendMessage").map((c) => [c.body.chat_id, c.body.text]),
+  );
+  assert.match(texts[401], /Starter.*3 days/);
+  assert.match(texts[402], /tomorrow/);
+  assert.match(texts[403], /today/);
+  assert.match(texts[404], /expired yesterday/);
+  assert.match(texts[401], /Rs\. 490/);
+  const kb = tgCalls.find((c) => c.body.chat_id === 401).body.reply_markup.inline_keyboard.flat()
+    .map((b) => b.callback_data);
+  assert.ok(kb.includes("plan:starter"));
+
+  // Default export exposes scheduled() for Cloudflare cron.
+  assert.equal(typeof worker.scheduled, "function");
+  tgCalls = [];
+  await worker.scheduled({ scheduledTime: now }, env, { waitUntil() {} });
+  assert.equal(tgCalls.filter((c) => c.method === "sendMessage").length, 4);
 });
