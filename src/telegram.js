@@ -602,16 +602,20 @@ export async function handleTelegramUpdate(env, update) {
     }
 
     // Everything below needs an approved user (checked fresh).
+    if (data === "main_menu") {
+      await store.clearConversation(db, ctx.userId);
+      if (await store.isAuthorized(db, ctx.userId, adminId)) {
+        await sendOrEdit(env, ctx, WELCOME_TEXT, menu());
+      } else {
+        await sendOrEdit(env, ctx, RESTRICTED_TEXT, plansKeyboard());
+      }
+      return;
+    }
     if (!(await requireApproved())) return;
 
     if (data === "cancel") {
       await store.clearConversation(db, ctx.userId);
       await sendOrEdit(env, ctx, "❌ <b>Cancelled.</b>\n\nChoose an option below:", menu());
-      return;
-    }
-    if (data === "main_menu") {
-      await store.clearConversation(db, ctx.userId);
-      await sendOrEdit(env, ctx, WELCOME_TEXT, menu());
       return;
     }
     if (data === "create_new") {
