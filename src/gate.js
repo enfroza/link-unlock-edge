@@ -377,11 +377,8 @@ export function gatePageHtml(opts = {}) {
 
       <div class="reveal hidden" id="revealBox">
         <h2>${ICONS.check} Your content is unlocked</h2>
-        <p class="url" id="revealUrl"></p>
         <div class="reveal-actions">
-          <a class="mini-btn go" id="revealOpen" href="#" target="_blank" rel="noopener">${ICONS.external} Open</a>
-          <button class="mini-btn" id="copyBtn" type="button">${ICONS.copy}<span>Copy</span></button>
-          <button class="mini-btn" id="shareBtn" type="button">${ICONS.share}<span>Share</span></button>
+          <a class="mini-btn go" id="revealOpen" href="#" target="_blank" rel="noopener">${ICONS.external} Open Content</a>
         </div>
       </div>
     </div>
@@ -416,8 +413,7 @@ ${chrome({ main })}
   var ringFill = $("ringFill"), ringNum = $("ringNum"), barFill = $("barFill"), progressBar = $("progressBar");
   var verifyText = $("verifyText"), actionCheck = $("actionCheck"), actionCount = $("actionCount");
   var step1Label = $("step1Label"), step1Num = $("step1Num"), step2Label = $("step2Label"), step2Num = $("step2Num");
-  var revealBox = $("revealBox"), revealUrl = $("revealUrl"), revealOpen = $("revealOpen");
-  var copyBtn = $("copyBtn"), shareBtn = $("shareBtn");
+  var revealBox = $("revealBox"), revealOpen = $("revealOpen");
 
   var CIRC = 201.06;
   var id = new URLSearchParams(location.search).get("id");
@@ -634,61 +630,19 @@ ${chrome({ main })}
     step2Label.classList.add("done"); step2Num.textContent = "✓";
     unlockBtn.disabled = true;
     unlockBtn.innerHTML = ${JSON.stringify(ICONS.check)} + "<span>Unlocked</span>";
-    revealUrl.textContent = url;
     revealOpen.href = url;
     show(revealBox);
-    setStatus("Link unlocked successfully. Open it, copy it, or share it below.", "success");
+    var tab = window.open(url, "_blank", "noopener");
+    if (tab) {
+      setStatus("Link unlocked successfully. Your content opened in a new tab.", "success");
+    } else {
+      setStatus("Link unlocked successfully. Tap Open Content to continue.", "success");
+    }
     announce("Success. Your content is unlocked.");
     document.title = "Unlocked — Link Unlock";
     revealOpen.focus({ preventScroll: false });
   }
 
-  function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      return navigator.clipboard.writeText(text);
-    }
-    return new Promise(function (resolve, reject) {
-      var ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed"; ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand("copy"); resolve(); }
-      catch (e) { reject(e); }
-      document.body.removeChild(ta);
-    });
-  }
-
-  copyBtn.addEventListener("click", function () {
-    if (!unlockedUrl) return;
-    copyText(unlockedUrl).then(function () {
-      copyBtn.innerHTML = ${JSON.stringify(ICONS.check)} + "<span>Copied!</span>";
-      announce("Link copied to clipboard.");
-      setTimeout(function () {
-        copyBtn.innerHTML = ${JSON.stringify(ICONS.copy)} + "<span>Copy</span>";
-      }, 2200);
-    }).catch(function () {
-      setStatus("Couldn't copy automatically — long-press the link above to copy it.", "error");
-    });
-  });
-
-  shareBtn.addEventListener("click", function () {
-    if (!unlockedUrl) return;
-    if (navigator.share) {
-      navigator.share({ title: "Link Unlock", text: "Your unlocked link:", url: unlockedUrl })
-        .catch(function () { /* user cancelled */ });
-    } else {
-      copyText(unlockedUrl).then(function () {
-        shareBtn.innerHTML = ${JSON.stringify(ICONS.check)} + "<span>Copied!</span>";
-        announce("Sharing isn't available here, so the link was copied instead.");
-        setTimeout(function () {
-          shareBtn.innerHTML = ${JSON.stringify(ICONS.share)} + "<span>Share</span>";
-        }, 2200);
-      }).catch(function () {
-        setStatus("Couldn't copy automatically — long-press the link above to copy it.", "error");
-      });
-    }
-  });
 })();
 </script>
 </body>
