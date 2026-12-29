@@ -825,6 +825,20 @@ export async function handleTelegramUpdate(env, update) {
       return;
     }
     if (cmd === "/help") return helpHandler(env, ctx, false);
+    if (cmd === "/setcommands") {
+      if (!(await requireAdmin())) return;
+      await tgApi(env, "setMyCommands", {
+        commands: [
+          { command: "start", description: "Open dashboard" },
+          { command: "plans", description: "View plans and subscribe" },
+          { command: "myplan", description: "My subscription status" },
+          { command: "help", description: "Help" },
+          { command: "cancel", description: "Cancel current step" },
+        ],
+      });
+      await sendMessage(env, ctx.chatId, "✅ Command menu updated. Tap the / button at the left of the message box.");
+      return;
+    }
     if (cmd === "/plans") {
       await sendMessage(env, ctx.chatId, plansText(), plansKeyboard());
       return;
