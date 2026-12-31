@@ -768,38 +768,38 @@ export function pricingPageHtml(opts = {}) {
     <div class="badge-row"><span class="badge"><span class="dot"></span>Create your own links</span></div>
     <h1>Link Unlock <span class="grad">Pricing</span></h1>
     <p class="sub">Gate your content behind a secure unlock page.<br>
-      Pick a plan, then join through our Telegram bot <a href="${bot}" target="_blank" rel="noopener">@KZAdminBot</a>.</p>
+      Pick a plan, then contact the admin on Telegram <a href="${bot}" target="_blank" rel="noopener">@KZAdminBot</a>.</p>
     <div class="plans">
       <section class="plan">
         <span class="tag">Starter</span>
         <h2>Starter</h2>
         <p class="price">Rs. 490 <span>/ month</span></p>
         <ul><li>200 unlock links per month</li><li>Secure server-verified gate</li><li>Works for Telegram channels &amp; file sharing</li></ul>
-        <a class="join" href="${bot}" target="_blank" rel="noopener">Join Starter on Telegram</a>
+        <a class="join" href="${bot}" target="_blank" rel="noopener">Contact Admin — Starter</a>
       </section>
       <section class="plan pop">
         <span class="tag">Most popular</span>
         <h2>Pro</h2>
         <p class="price">Rs. 990 <span>/ month</span></p>
         <ul><li>Unlimited unlock links</li><li>Secure server-verified gate</li><li>Best for active channel admins</li></ul>
-        <a class="join" href="${bot}" target="_blank" rel="noopener">Join Pro on Telegram</a>
+        <a class="join" href="${bot}" target="_blank" rel="noopener">Contact Admin — Pro</a>
       </section>
       <section class="plan">
         <span class="tag">One-time</span>
         <h2>Lifetime</h2>
         <p class="price">Rs. 9,900 <span>once</span></p>
         <ul><li>Unlimited unlock links</li><li>No monthly payments, ever</li><li>Pay once, use forever</li></ul>
-        <a class="join" href="${bot}" target="_blank" rel="noopener">Join Lifetime on Telegram</a>
+        <a class="join" href="${bot}" target="_blank" rel="noopener">Contact Admin — Lifetime</a>
       </section>
     </div>
     <div class="steps">
       <h2>How to join</h2>
       <ol>
-        <li>Open <a href="${bot}" target="_blank" rel="noopener">@KZAdminBot</a> on Telegram and tap <b>Plans</b>.</li>
-        <li>Choose Starter, Pro or Lifetime.</li>
-        <li>Pay by bank transfer or eZ Cash using the details the bot shows you.</li>
-        <li>Send your payment slip photo to the bot — your plan is activated after approval.</li>
-        <li>Tap <b>Create Link</b> in the bot and start gating your content.</li>
+        <li>Message the admin on <a href="${bot}" target="_blank" rel="noopener">@KZAdminBot</a> on Telegram.</li>
+        <li>Tell the admin which plan you want — Starter, Pro or Lifetime.</li>
+        <li>Pay by bank transfer or eZ Cash using the details the admin sends you.</li>
+        <li>Send your payment slip photo to the admin — your plan is activated after approval.</li>
+        <li>The admin will give you access to the Link Unlock bot — tap <b>Create Link</b> and start gating your content.</li>
       </ol>
     </div>
   </section>
@@ -811,7 +811,7 @@ export function pricingPageHtml(opts = {}) {
 <head>
 ${head({
   title: "Pricing — Link Unlock",
-  description: "Link Unlock plans: Starter Rs. 490/month (200 links), Pro Rs. 990/month (unlimited), Lifetime Rs. 9,900. Join via @KZAdminBot on Telegram.",
+  description: "Link Unlock plans: Starter Rs. 490/month (200 links), Pro Rs. 990/month (unlimited), Lifetime Rs. 9,900. Contact the admin @KZAdminBot on Telegram to join.",
   baseUrl: opts.baseUrl,
   indexable: true,
 })}
