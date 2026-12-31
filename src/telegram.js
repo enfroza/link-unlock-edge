@@ -778,9 +778,24 @@ export async function handleTelegramUpdate(env, update) {
     if (data === "my_stats") {
       const info = await store.getUserInfo(db, ctx.userId);
       const count = info ? info.link_count : 0;
-      const lines = ["📊 <b>Your Statistics</b>\n", `Links created: <b>${count}</b>`];
+      const a = await store.getUserAnalytics(db, ctx.userId);
+      const rate = a.clicks ? Math.round((a.unlocks / a.clicks) * 100) : 0;
+      const lines = [
+        "📊 <b>Your Statistics</b>\n",
+        `Links created: <b>${count}</b>`,
+        `👆 Gate visits: <b>${a.clicks}</b> (24h: ${a.clicks_24h} · 7d: ${a.clicks_7d})`,
+        `🔓 Unlocks: <b>${a.unlocks}</b> (24h: ${a.unlocks_24h} · 7d: ${a.unlocks_7d})`,
+        `📈 Unlock rate: <b>${rate}%</b>`,
+      ];
+      const top = (a.top || []).filter((r) => r.clicks > 0);
+      if (top.length) {
+        lines.push("\n🏆 <b>Top links</b>");
+        for (const r of top) {
+          lines.push(`ID ${r.id} — 👆 ${r.clicks} · 🔓 ${r.unlocks}`);
+        }
+      }
       if (info && count) {
-        lines.push(`Newest link ID: <b>${info.last_id}</b>`);
+        lines.push(`\nNewest link ID: <b>${info.last_id}</b>`);
         lines.push(`Last created: ${esc(info.last_created)} UTC`);
       }
       const saved = await store.getSavedOpenUrl(db, ctx.userId);

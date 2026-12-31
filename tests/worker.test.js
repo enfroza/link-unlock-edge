@@ -50,6 +50,7 @@ class FakeD1 {
     this.prefs = new Map();
     this.conv = new Map();
     this.subs = new Map(); // telegram_id -> subscription row
+    this.events = []; // {link_id, kind}
     this.seq = 0;
   }
   prepare(sql) {
@@ -174,6 +175,19 @@ class FakeD1 {
       const c = this.conv.get(p[0]);
       return c ? [{ state: c.state, data: c.data }] : [];
     }
+    if (sql.includes("FROM link_events e JOIN links")) {
+      const mine = this.events.filter((e) => this.links.some((l) => l.id === e.link_id && l.telegram_id === p[0]));
+      const c = mine.filter((e) => e.kind === "click").length;
+      const u = mine.filter((e) => e.kind === "unlock").length;
+      return [{ clicks: c, unlocks: u, clicks_24h: c, unlocks_24h: u, clicks_7d: c, unlocks_7d: u }];
+    }
+    if (sql.includes("LEFT JOIN link_events")) {
+      return this.links.filter((l) => l.telegram_id === p[0]).map((l) => ({
+        id: l.id,
+        clicks: this.events.filter((e) => e.link_id === l.id && e.kind === "click").length,
+        unlocks: this.events.filter((e) => e.link_id === l.id && e.kind === "unlock").length,
+      })).sort((a, b) => b.clicks - a.clicks).slice(0, 5);
+    }
     throw new Error("FakeD1: unhandled query: " + sql);
   }
   execute(sql, p) {
@@ -237,6 +251,13 @@ class FakeD1 {
     }
     if (sql.startsWith("DELETE FROM conversation_state")) {
       return done(this.conv.delete(p[0]) ? 1 : 0);
+    }
+    if (sql.startsWith("CREATE TABLE IF NOT EXISTS link_events") || sql.startsWith("CREATE INDEX IF NOT EXISTS idx_link_events")) {
+      return done(0);
+    }
+    if (sql.startsWith("INSERT INTO link_events")) {
+      this.events.push({ link_id: p[0], kind: p[1] });
+      return done(1);
     }
     throw new Error("FakeD1: unhandled execute: " + sql);
   }
@@ -914,4 +935,35 @@ test("scheduled cron sends reminders only to due approved monthly subscribers", 
   tgCalls = [];
   await worker.scheduled({ scheduledTime: now }, env, { waitUntil() {} });
   assert.equal(tgCalls.filter((c) => c.method === "sendMessage").length, 4);
+});
+
+test("analytics: gate visit + unlock counted, shown in Statistics", async () => {
+  const db = new FakeD1();
+  db.users.set(USER, { telegram_id: USER, status: "approved" });
+  const id = db.seedLink(USER, "https://t.me/example", "https://example.com/file");
+  const env = makeEnv(db, { GATE_TIMER_SECONDS: "0" });
+
+  const cfg = await handleRequest(new Request(`https://link.kodez.dev/api/config/${id}`), env);
+  assert.equal(cfg.status, 200);
+  const { sessionToken } = await cfg.json();
+  const un = await handleRequest(
+    new Request(`https://link.kodez.dev/api/unlock/${id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: sessionToken }),
+    }),
+    env,
+  );
+  assert.equal(un.status, 200);
+  assert.deepEqual(db.events, [
+    { link_id: id, kind: "click" },
+    { link_id: id, kind: "unlock" },
+  ]);
+
+  await webhook(env, cbUpdate(USER, "my_stats"));
+  const text = sentTexts().at(-1);
+  assert.match(text, /Gate visits: <b>1<\/b>/);
+  assert.match(text, /Unlocks: <b>1<\/b>/);
+  assert.match(text, /Unlock rate: <b>100%<\/b>/);
+  assert.match(text, new RegExp(`ID ${id}`));
 });

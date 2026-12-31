@@ -25,7 +25,7 @@ import {
   timingSafeEqual,
   verifyGateToken,
 } from "./lib.js";
-import { getLinkPublic } from "./db.js";
+import { getLinkPublic, recordLinkEvent } from "./db.js";
 import { faviconSvg, gatePageHtml, landingPageHtml, legalPageHtml, manifestJson, pricingPageHtml } from "./gate.js";
 import { handleTelegramUpdate, sendPaymentReminders } from "./telegram.js";
 
@@ -85,6 +85,7 @@ function timerSeconds(env) {
 async function startSession(env, linkId) {
   const row = await getLinkPublic(env.DB, linkId);
   if (!row) return jsonResponse({ detail: "Link configuration not found" }, 404);
+  await recordLinkEvent(env.DB, linkId, "click");
   const duration = timerSeconds(env);
   const now = Math.floor(Date.now() / 1000);
   const sessionToken = await signGateToken(env.TOKEN_SECRET, linkId, now);
@@ -136,6 +137,7 @@ async function unlock(env, request, linkId) {
   }
   const row = await getLinkPublic(env.DB, linkId);
   if (!row) return jsonResponse({ detail: "Link configuration not found" }, 404);
+  await recordLinkEvent(env.DB, linkId, "unlock");
   return jsonResponse({ unlockUrl: row.unlock_url });
 }
 

@@ -417,3 +417,70 @@ export async function listSubscriptionsForReminders(db) {
     .all();
   return results;
 }
+
+// ---- analytics --------------------------------------------------------------
+// link_events is created lazily so no manual D1 migration is needed.
+
+let analyticsReady = null;
+function ensureAnalyticsTable(db) {
+  if (!analyticsReady) {
+    analyticsReady = (async () => {
+      await db.prepare(
+        `CREATE TABLE IF NOT EXISTS link_events (
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           link_id INTEGER NOT NULL,
+           kind TEXT NOT NULL CHECK (kind IN ('click', 'unlock')),
+           created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+         )`,
+      ).run();
+      await db.prepare(
+        "CREATE INDEX IF NOT EXISTS idx_link_events_link_kind ON link_events (link_id, kind)",
+      ).run();
+    })().catch((err) => {
+      analyticsReady = null;
+      throw err;
+    });
+  }
+  return analyticsReady;
+}
+
+/** Best-effort: analytics must never break the gate flow. */
+export async function recordLinkEvent(db, linkId, kind) {
+  try {
+    await ensureAnalyticsTable(db);
+    await db.prepare("INSERT INTO link_events (link_id, kind) VALUES (?, ?)").bind(linkId, kind).run();
+  } catch (err) {
+    console.error(`analytics record failed: ${err}`);
+  }
+}
+
+export async function getUserAnalytics(db, telegramId) {
+  const empty = { clicks: 0, unlocks: 0, clicks_24h: 0, unlocks_24h: 0, clicks_7d: 0, unlocks_7d: 0, top: [] };
+  try {
+    await ensureAnalyticsTable(db);
+  } catch {
+    return empty;
+  }
+  const totals = await db.prepare(
+    `SELECT
+       COALESCE(SUM(e.kind = 'click'), 0) AS clicks,
+       COALESCE(SUM(e.kind = 'unlock'), 0) AS unlocks,
+       COALESCE(SUM(e.kind = 'click' AND e.created_at >= datetime('now', '-1 day')), 0) AS clicks_24h,
+       COALESCE(SUM(e.kind = 'unlock' AND e.created_at >= datetime('now', '-1 day')), 0) AS unlocks_24h,
+       COALESCE(SUM(e.kind = 'click' AND e.created_at >= datetime('now', '-7 days')), 0) AS clicks_7d,
+       COALESCE(SUM(e.kind = 'unlock' AND e.created_at >= datetime('now', '-7 days')), 0) AS unlocks_7d
+     FROM link_events e JOIN links l ON l.id = e.link_id
+     WHERE l.telegram_id = ?`,
+  ).bind(telegramId).first();
+  const { results: top } = await db.prepare(
+    `SELECT l.id AS id,
+       COALESCE(SUM(e.kind = 'click'), 0) AS clicks,
+       COALESCE(SUM(e.kind = 'unlock'), 0) AS unlocks
+     FROM links l LEFT JOIN link_events e ON e.link_id = l.id
+     WHERE l.telegram_id = ?
+     GROUP BY l.id
+     ORDER BY clicks DESC, unlocks DESC, l.id DESC
+     LIMIT 5`,
+  ).bind(telegramId).all();
+  return { ...(totals ?? empty), top: top ?? [] };
+}
