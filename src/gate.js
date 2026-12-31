@@ -103,6 +103,12 @@ button{font-family:inherit}
 .brand .mark{width:30px;height:30px;color:var(--violet);filter:drop-shadow(0 0 10px rgba(168,85,247,.65))}
 .brand .mark svg{width:100%;height:100%;display:block}
 .brand em{font-style:normal;background:linear-gradient(92deg,#c084fc,#818cf8);-webkit-background-clip:text;background-clip:text;color:transparent}
+.create-link{display:inline-flex;align-items:center;gap:7px;padding:9px 16px;border-radius:999px;text-decoration:none;
+  font-size:13.5px;font-weight:800;color:#fff;white-space:nowrap;
+  background:linear-gradient(92deg,var(--violet2),var(--indigo));
+  border:1px solid rgba(192,132,252,.55);box-shadow:0 8px 24px rgba(124,58,237,.45)}
+.create-link:hover{filter:brightness(1.12)}
+.create-link svg{width:15px;height:15px}
 
 .wrap{width:100%;max-width:560px;margin:0 auto;padding:clamp(14px,4vw,30px) clamp(14px,4vw,22px) calc(34px + env(safe-area-inset-bottom))}
 .footer{margin-top:26px;text-align:center;color:var(--faint);font-size:12.5px;line-height:1.7}
@@ -299,6 +305,7 @@ function chrome({ main }) {
   <a class="brand" href="/" aria-label="Link Unlock home">
     <span class="mark">${LOCK_SVG}</span><span><em>Link</em> Unlock</span>
   </a>
+  <a class="create-link" href="/pricing">${LOCK_SVG} Create Link</a>
 </header>
 ${main}`;
 }
@@ -307,7 +314,7 @@ function footer() {
   return `<footer class="footer">
   Link Unlock — Secure Content Gate<br>
   Protected links, released only after server-verified steps.<br>
-  <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a>
+  <a href="/pricing">Pricing</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a>
 </footer>`;
 }
 
@@ -727,6 +734,88 @@ export function legalPageHtml(kind, opts = {}) {
 <head>
 ${head({ title: `${title} — Link Unlock`, description: `${title} for the Link Unlock gated link service.`, baseUrl: opts.baseUrl, indexable: true })}
 <style>${BASE_CSS}${GATE_CSS}.legal h2{font-size:1.1rem;margin:1.4rem 0 .4rem}.legal p{color:#c9c9d6;line-height:1.65;margin:.4rem 0}</style>
+</head>
+<body>
+${chrome({ main })}
+</body>
+</html>`;
+}
+
+const PRICING_CSS = `
+.plans{display:grid;gap:16px;margin-top:26px;text-align:left}
+.plan{border-radius:22px;padding:24px 22px;background:linear-gradient(165deg,rgba(46,24,92,.55),var(--glass) 45%,rgba(13,7,32,.78));
+  border:1px solid var(--line);box-shadow:0 22px 55px rgba(0,0,0,.5)}
+.plan.pop{border-color:rgba(192,132,252,.75);box-shadow:0 22px 55px rgba(0,0,0,.5),0 0 44px rgba(124,58,237,.28)}
+.plan .tag{display:inline-block;padding:5px 12px;border-radius:999px;border:1px solid var(--line);
+  background:rgba(124,58,237,.16);color:#d8b4fe;font-size:11px;font-weight:800;letter-spacing:2px;text-transform:uppercase}
+.plan h2{font-size:1.35rem;margin:14px 0 4px}
+.plan .price{font-size:2rem;font-weight:900;margin:6px 0 2px}
+.plan .price span{font-size:.95rem;font-weight:600;color:var(--muted)}
+.plan ul{list-style:none;margin:14px 0 18px;color:#d6d0ee;line-height:1.9;font-size:15px}
+.plan ul li::before{content:"✓ ";color:var(--ok);font-weight:800}
+.plan .join{display:block;text-align:center;padding:14px;border-radius:14px;text-decoration:none;font-weight:800;color:#fff;
+  background:linear-gradient(92deg,var(--violet2),var(--indigo));border:1px solid rgba(192,132,252,.55)}
+.plan .join:hover{filter:brightness(1.12)}
+.steps{margin-top:28px;text-align:left;color:#d6d0ee;line-height:1.75;font-size:15px}
+.steps h2{color:var(--ink);font-size:1.15rem;margin-bottom:8px}
+.steps ol{padding-left:20px}
+`;
+
+export function pricingPageHtml(opts = {}) {
+  const bot = "https://t.me/KZAdminBot";
+  const main = `<main class="wrap">
+  <section class="hero">
+    <div class="badge-row"><span class="badge"><span class="dot"></span>Create your own links</span></div>
+    <h1>Link Unlock <span class="grad">Pricing</span></h1>
+    <p class="sub">Gate your content behind a secure unlock page.<br>
+      Pick a plan, then join through our Telegram bot <a href="${bot}" target="_blank" rel="noopener">@KZAdminBot</a>.</p>
+    <div class="plans">
+      <section class="plan">
+        <span class="tag">Starter</span>
+        <h2>Starter</h2>
+        <p class="price">Rs. 490 <span>/ month</span></p>
+        <ul><li>200 unlock links per month</li><li>Secure server-verified gate</li><li>Works for Telegram channels &amp; file sharing</li></ul>
+        <a class="join" href="${bot}" target="_blank" rel="noopener">Join Starter on Telegram</a>
+      </section>
+      <section class="plan pop">
+        <span class="tag">Most popular</span>
+        <h2>Pro</h2>
+        <p class="price">Rs. 990 <span>/ month</span></p>
+        <ul><li>Unlimited unlock links</li><li>Secure server-verified gate</li><li>Best for active channel admins</li></ul>
+        <a class="join" href="${bot}" target="_blank" rel="noopener">Join Pro on Telegram</a>
+      </section>
+      <section class="plan">
+        <span class="tag">One-time</span>
+        <h2>Lifetime</h2>
+        <p class="price">Rs. 9,900 <span>once</span></p>
+        <ul><li>Unlimited unlock links</li><li>No monthly payments, ever</li><li>Pay once, use forever</li></ul>
+        <a class="join" href="${bot}" target="_blank" rel="noopener">Join Lifetime on Telegram</a>
+      </section>
+    </div>
+    <div class="steps">
+      <h2>How to join</h2>
+      <ol>
+        <li>Open <a href="${bot}" target="_blank" rel="noopener">@KZAdminBot</a> on Telegram and tap <b>Plans</b>.</li>
+        <li>Choose Starter, Pro or Lifetime.</li>
+        <li>Pay by bank transfer or eZ Cash using the details the bot shows you.</li>
+        <li>Send your payment slip photo to the bot — your plan is activated after approval.</li>
+        <li>Tap <b>Create Link</b> in the bot and start gating your content.</li>
+      </ol>
+    </div>
+  </section>
+  ${footer()}
+</main>`;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+${head({
+  title: "Pricing — Link Unlock",
+  description: "Link Unlock plans: Starter Rs. 490/month (200 links), Pro Rs. 990/month (unlimited), Lifetime Rs. 9,900. Join via @KZAdminBot on Telegram.",
+  baseUrl: opts.baseUrl,
+  indexable: true,
+})}
+<style>${BASE_CSS}${GATE_CSS}${LANDING_CSS}${PRICING_CSS}</style>
 </head>
 <body>
 ${chrome({ main })}
