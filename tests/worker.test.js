@@ -51,6 +51,7 @@ class FakeD1 {
     this.conv = new Map();
     this.subs = new Map(); // telegram_id -> subscription row
     this.events = []; // {link_id, kind}
+    this.settings = new Map(); // telegram_id -> user_settings row
     this.seq = 0;
   }
   prepare(sql) {
@@ -144,9 +145,13 @@ class FakeD1 {
         n: this.links.filter((l) => l.telegram_id !== adminId && !this.authorized(l.telegram_id)).length,
       }];
     }
-    if (sql.startsWith("SELECT id, open_url, unlock_url FROM links WHERE id")) {
+    if (sql.startsWith("SELECT id, telegram_id, open_url, unlock_url FROM links WHERE id")) {
       const l = this.links.find((x) => x.id === p[0]);
-      return l ? [{ id: l.id, open_url: l.open_url, unlock_url: l.unlock_url }] : [];
+      return l ? [{ id: l.id, telegram_id: l.telegram_id, open_url: l.open_url, unlock_url: l.unlock_url }] : [];
+    }
+    if (sql.startsWith("SELECT telegram_id, theme, channel_name, button_text, timer_seconds FROM user_settings")) {
+      const row = this.settings.get(p[0]);
+      return row ? [{ ...row }] : [];
     }
     if (sql.startsWith("SELECT * FROM links WHERE id = ? AND telegram_id")) {
       const l = this.links.find((x) => x.id === p[0] && x.telegram_id === p[1]);
@@ -254,6 +259,21 @@ class FakeD1 {
     }
     if (sql.startsWith("CREATE TABLE IF NOT EXISTS link_events") || sql.startsWith("CREATE INDEX IF NOT EXISTS idx_link_events")) {
       return done(0);
+    }
+    if (sql.startsWith("CREATE TABLE IF NOT EXISTS user_settings")) {
+      return done(0);
+    }
+    if (sql.startsWith("INSERT INTO user_settings")) {
+      const field = sql.match(/\(telegram_id, (\w+)\)/)[1];
+      const row = this.settings.get(p[0]) ?? {
+        telegram_id: p[0], theme: null, channel_name: null, button_text: null, timer_seconds: null,
+      };
+      row[field] = p[1];
+      this.settings.set(p[0], row);
+      return done(1);
+    }
+    if (sql.startsWith("DELETE FROM user_settings")) {
+      return done(this.settings.delete(p[0]) ? 1 : 0);
     }
     if (sql.startsWith("INSERT INTO link_events")) {
       this.events.push({ link_id: p[0], kind: p[1] });
@@ -966,4 +986,73 @@ test("analytics: gate visit + unlock counted, shown in Statistics", async () => 
   assert.match(text, /Unlocks: <b>1<\/b>/);
   assert.match(text, /Unlock rate: <b>100%<\/b>/);
   assert.match(text, new RegExp(`ID ${id}`));
+});
+
+test("customization: pro user sets theme/name/button/timer, gate applies them", async () => {
+  const db = new FakeD1();
+  db.users.set(USER, { telegram_id: USER, status: "approved" });
+  const future = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 19).replace("T", " ");
+  db.seedSub(USER, "pro", future);
+  const id = db.seedLink(USER, "https://t.me/example", "https://example.com/file");
+  const env = makeEnv(db);
+
+  await webhook(env, cbUpdate(USER, "customize"));
+  assert.match(sentTexts().at(-1), /Customize Your Gate Page/);
+  await webhook(env, cbUpdate(USER, "cust:theme:ocean"));
+  assert.equal(db.settings.get(USER).theme, "ocean");
+  await webhook(env, cbUpdate(USER, "cust:channel"));
+  await webhook(env, msgUpdate(USER, "@MyChannel <b>x</b>"));
+  assert.equal(db.settings.get(USER).channel_name, "@MyChannel <b>x</b>");
+  assert.match(sentTexts().at(-1), /@MyChannel &lt;b&gt;x&lt;\/b&gt;/);
+  await webhook(env, cbUpdate(USER, "cust:button"));
+  await webhook(env, msgUpdate(USER, "JOIN NOW"));
+  await webhook(env, cbUpdate(USER, "cust:timer:5"));
+  assert.equal(db.settings.get(USER).timer_seconds, 5);
+
+  const cfg = await (await handleRequest(new Request(`https://link.kodez.dev/api/config/${id}`), env)).json();
+  assert.equal(cfg.branding.theme, "ocean");
+  assert.equal(cfg.branding.channelName, "@MyChannel <b>x</b>");
+  assert.equal(cfg.steps.openButtonText, "JOIN NOW");
+  assert.equal(cfg.timer.duration, 5);
+  // Custom timer is enforced server-side via the signed token.
+  const un = await handleRequest(
+    new Request(`https://link.kodez.dev/api/unlock/${id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: cfg.sessionToken }),
+    }),
+    env,
+  );
+  assert.equal(un.status, 403);
+  assert.equal((await un.json()).retryAfterSeconds, 5);
+
+  await webhook(env, cbUpdate(USER, "cust:reset"));
+  assert.equal(db.settings.has(USER), false);
+  const cfg2 = await (await handleRequest(new Request(`https://link.kodez.dev/api/config/${id}`), env)).json();
+  assert.equal(cfg2.branding.theme, "purple");
+  assert.equal(cfg2.steps.openButtonText, "OPEN LINK");
+  assert.equal(cfg2.timer.duration, 30);
+});
+
+test("customization: starter/no-plan denied, expired pro settings not applied", async () => {
+  const db = new FakeD1();
+  db.users.set(USER, { telegram_id: USER, status: "approved" });
+  const future = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 19).replace("T", " ");
+  db.seedSub(USER, "starter", future);
+  const id = db.seedLink(USER, "https://t.me/example", "https://example.com/file");
+  const env = makeEnv(db);
+
+  await webhook(env, cbUpdate(USER, "customize"));
+  assert.match(sentTexts().at(-1), /Pro feature/);
+  await webhook(env, cbUpdate(USER, "cust:theme:gold"));
+  assert.equal(db.settings.has(USER), false);
+
+  // Settings saved while Pro stop applying once the plan lapses to Starter.
+  db.settings.set(USER, {
+    telegram_id: USER, theme: "gold", channel_name: "@X", button_text: "GO", timer_seconds: 5,
+  });
+  const cfg = await (await handleRequest(new Request(`https://link.kodez.dev/api/config/${id}`), env)).json();
+  assert.equal(cfg.branding.theme, "purple");
+  assert.equal(cfg.branding.channelName, null);
+  assert.equal(cfg.timer.duration, 30);
 });

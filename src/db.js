@@ -228,7 +228,7 @@ export async function createLink(db, telegramId, openUrl, unlockUrl, adminId) {
 /** Public lookup for the gate page. Works regardless of creator's bot access. */
 export async function getLinkPublic(db, linkId) {
   return db
-    .prepare("SELECT id, open_url, unlock_url FROM links WHERE id = ?")
+    .prepare("SELECT id, telegram_id, open_url, unlock_url FROM links WHERE id = ?")
     .bind(linkId)
     .first();
 }
@@ -483,4 +483,60 @@ export async function getUserAnalytics(db, telegramId) {
      LIMIT 5`,
   ).bind(telegramId).all();
   return { ...(totals ?? empty), top: top ?? [] };
+}
+
+// ---- user customization settings (Pro/Lifetime) -----------------------------
+// user_settings is created lazily so no manual D1 migration is needed.
+
+let settingsReady = null;
+function ensureSettingsTable(db) {
+  if (!settingsReady) {
+    settingsReady = db.prepare(
+      `CREATE TABLE IF NOT EXISTS user_settings (
+         telegram_id INTEGER PRIMARY KEY,
+         theme TEXT,
+         channel_name TEXT,
+         button_text TEXT,
+         timer_seconds INTEGER,
+         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+       )`,
+    ).run().catch((err) => {
+      settingsReady = null;
+      throw err;
+    });
+  }
+  return settingsReady;
+}
+
+export async function getUserSettings(db, telegramId) {
+  try {
+    await ensureSettingsTable(db);
+  } catch {
+    return null;
+  }
+  return db
+    .prepare("SELECT telegram_id, theme, channel_name, button_text, timer_seconds FROM user_settings WHERE telegram_id = ?")
+    .bind(telegramId)
+    .first();
+}
+
+const SETTING_FIELDS = ["theme", "channel_name", "button_text", "timer_seconds"];
+
+export async function setUserSetting(db, telegramId, field, value) {
+  if (!SETTING_FIELDS.includes(field)) return false;
+  await ensureSettingsTable(db);
+  const res = await db
+    .prepare(
+      `INSERT INTO user_settings (telegram_id, ${field}) VALUES (?, ?)
+       ON CONFLICT(telegram_id) DO UPDATE SET ${field} = excluded.${field},
+         updated_at = CURRENT_TIMESTAMP`,
+    )
+    .bind(telegramId, value)
+    .run();
+  return Boolean(res.meta && res.meta.changes === 1);
+}
+
+export async function resetUserSettings(db, telegramId) {
+  await ensureSettingsTable(db);
+  await db.prepare("DELETE FROM user_settings WHERE telegram_id = ?").bind(telegramId).run();
 }

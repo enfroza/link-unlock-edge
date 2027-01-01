@@ -108,11 +108,12 @@ async function hmacKey(secret) {
   );
 }
 
-export async function signGateToken(secret, linkId, nowSeconds, ttlSeconds = 3600) {
+export async function signGateToken(secret, linkId, nowSeconds, ttlSeconds = 3600, durationSeconds = null) {
   const payload = {
     id: linkId,
     iat: nowSeconds,
     exp: nowSeconds + ttlSeconds,
+    ...(Number.isFinite(durationSeconds) ? { dur: Math.max(0, Math.floor(durationSeconds)) } : {}),
     n: b64urlEncode(crypto.getRandomValues(new Uint8Array(9))),
   };
   const body = b64urlEncode(new TextEncoder().encode(JSON.stringify(payload)));
@@ -161,6 +162,9 @@ export async function verifyGateToken(secret, token, linkId, nowSeconds) {
  * Returns { unlocked: true } or { unlocked: false, retryAfterSeconds }.
  */
 export function gateTimerState(payload, nowSeconds, durationSeconds) {
+  // Duration encoded in the signed token wins, so a custom timer set at
+  // session start is enforced exactly even if settings change meanwhile.
+  if (Number.isFinite(payload?.dur)) durationSeconds = payload.dur;
   const elapsed = nowSeconds - payload.iat;
   if (elapsed >= durationSeconds) return { unlocked: true, retryAfterSeconds: 0 };
   return { unlocked: false, retryAfterSeconds: durationSeconds - elapsed };
@@ -280,4 +284,43 @@ export function paymentReminderText(sub, daysLeft) {
     "pay by bank transfer / eZ Cash, and send your payment slip photo. " +
     "Your plan continues from the current expiry date — no paid days are lost."
   );
+}
+
+// ---------------------------------------------------------------------------
+// Gate customization (Pro/Lifetime): themes + per-user text/timer settings.
+// ---------------------------------------------------------------------------
+
+export const THEMES = {
+  purple: { label: "🟣 Kodez Purple" },
+  ocean: { label: "🔵 Ocean Blue" },
+  emerald: { label: "🟢 Emerald Green" },
+  crimson: { label: "🔴 Crimson Red" },
+  sunset: { label: "🟠 Sunset Orange" },
+  black: { label: "⚫ Pure Black" },
+  pink: { label: "🌸 Pink" },
+  gold: { label: "🟡 Gold" },
+};
+
+export function isValidTheme(theme) {
+  return Object.hasOwn(THEMES, theme);
+}
+
+export const TIMER_PRESETS = [5, 10, 15, 30, 45, 60];
+export const CHANNEL_NAME_MAX = 40;
+export const BUTTON_TEXT_MAX = 24;
+
+/** Clean a customization text input. Returns { value } or { error }. */
+export function sanitizeCustomText(text, maxLength) {
+  const value = String(text ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  if (!value) return { error: "That text is empty. Please send some text." };
+  if (value.length > maxLength) {
+    return { error: `Too long — max ${maxLength} characters (yours is ${value.length}).` };
+  }
+  return { value };
+}
+
+/** Clamp a stored timer to the allowed 5-120s range, or null if unset/invalid. */
+export function validTimerSeconds(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 5 && n <= 120 ? Math.floor(n) : null;
 }

@@ -21,12 +21,15 @@
 import { KEYBOARD_APK_B64 } from "./keyboard-apk.js";
 import {
   gateTimerState,
+  isSubscriptionActive,
+  isValidTheme,
   parseTelegramId,
+  validTimerSeconds,
   signGateToken,
   timingSafeEqual,
   verifyGateToken,
 } from "./lib.js";
-import { getLinkPublic, recordLinkEvent } from "./db.js";
+import { getLinkPublic, getSubscription, getUserSettings, recordLinkEvent } from "./db.js";
 import { faviconSvg, gatePageHtml, landingPageHtml, legalPageHtml, manifestJson, pricingPageHtml } from "./gate.js";
 import { handleTelegramUpdate, sendPaymentReminders } from "./telegram.js";
 
@@ -83,13 +86,24 @@ function timerSeconds(env) {
   return Number.isFinite(n) && n >= 0 && n <= 3600 ? Math.floor(n) : 30;
 }
 
+/** Owner customization, applied only while owner is admin or on active Pro/Lifetime. */
+async function ownerCustomization(env, ownerId) {
+  if (!ownerId) return null;
+  if (ownerId !== env.ADMIN_ID_NUM) {
+    const sub = await getSubscription(env.DB, ownerId).catch(() => null);
+    if (!isSubscriptionActive(sub, Date.now()) || sub.plan === "starter") return null;
+  }
+  return getUserSettings(env.DB, ownerId).catch(() => null);
+}
+
 async function startSession(env, linkId) {
   const row = await getLinkPublic(env.DB, linkId);
   if (!row) return jsonResponse({ detail: "Link configuration not found" }, 404);
   await recordLinkEvent(env.DB, linkId, "click");
-  const duration = timerSeconds(env);
+  const custom = await ownerCustomization(env, row.telegram_id);
+  const duration = validTimerSeconds(custom?.timer_seconds) ?? timerSeconds(env);
   const now = Math.floor(Date.now() / 1000);
-  const sessionToken = await signGateToken(env.TOKEN_SECRET, linkId, now);
+  const sessionToken = await signGateToken(env.TOKEN_SECRET, linkId, now, 3600, duration);
   return jsonResponse({
     openLinkUrl: row.open_url,
     // unlockUrl is deliberately absent — see /api/unlock/{id}.
@@ -99,11 +113,14 @@ async function startSession(env, linkId) {
       pageTitle: "Link Unlock — Premium Content Gate",
       cardTitle: "UNLOCK <span>LINK</span>",
       cardSubtitle: "Complete the actions below to unlock the content",
+      // Rendered via textContent on the gate page (never innerHTML).
+      channelName: custom?.channel_name || null,
+      theme: isValidTheme(custom?.theme) ? custom.theme : "purple",
     },
     steps: {
       step1Label: "Step 1 — Visit Link",
       step2Label: "Step 2 — Unlock Content",
-      openButtonText: "OPEN LINK",
+      openButtonText: custom?.button_text || "OPEN LINK",
       unlockButtonText: "Complete Steps to Unlock",
     },
     timer: { duration },

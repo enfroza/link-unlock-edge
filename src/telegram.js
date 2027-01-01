@@ -6,7 +6,14 @@
 import {
   LINKS_PER_PAGE,
   PLANS,
+  THEMES,
+  TIMER_PRESETS,
+  CHANNEL_NAME_MAX,
+  BUTTON_TEXT_MAX,
   canCreateLink,
+  isValidTheme,
+  sanitizeCustomText,
+  validTimerSeconds,
   computeExpiry,
   isSubscriptionActive,
   isValidPlan,
@@ -53,6 +60,8 @@ const S = {
   DELETE_CONFIRM: "delete_confirm",
   ADMIN_ASK: "admin_ask",
   PAYMENT_SLIP: "payment_slip",
+  CUSTOM_CHANNEL: "custom_channel",
+  CUSTOM_BUTTON: "custom_button",
 };
 
 function audit(action, actor, target = "-", result = "ok") {
@@ -90,7 +99,8 @@ function mainMenuKeyboard(userId, adminId) {
   const rows = [
     [btn("🆕 Create Link", "create_new")],
     [btn("📋 My Links", "my_links"), btn("🔗 Set Open URL", "set_open_url")],
-    [btn("📊 Statistics", "my_stats"), btn("❓ Help", "help")],
+    [btn("📊 Statistics", "my_stats"), btn("🎨 Customize", "customize")],
+    [btn("❓ Help", "help")],
     [btn("💎 Plans", "plans"), btn("🧾 My Plan", "my_plan")],
   ];
   if (userId === adminId) {
@@ -167,7 +177,7 @@ function plansText() {
   return (
     "💎 <b>Link Unlock Plans</b>\n\n" +
     "⭐ <b>Starter — Rs. 490/month</b>\n200 links/month, custom timer\n\n" +
-    "🚀 <b>Pro — Rs. 990/month</b>\nUnlimited links, all features\n\n" +
+    "🚀 <b>Pro — Rs. 990/month</b>\nUnlimited links, gate customization (themes, channel name, button text, timer), all features\n\n" +
     "♾️ <b>Lifetime — Rs. 9,900</b>\nPro features forever, pay once\n\n" +
     "Payment: bank transfer / eZ Cash. Choose a plan below:"
   );
@@ -424,6 +434,49 @@ async function requireSubscription(env, ctx, adminId) {
     await sendMessage(env, ctx.chatId, text, plansKeyboard());
   }
   return false;
+}
+
+
+// ---- gate customization (Pro/Lifetime) --------------------------------------
+
+async function canCustomize(env, userId, adminId) {
+  if (userId === adminId) return true;
+  const sub = await store.getSubscription(env.DB, userId);
+  return isSubscriptionActive(sub, Date.now()) && sub.plan !== "starter";
+}
+
+async function renderCustomize(env, userId) {
+  const st = (await store.getUserSettings(env.DB, userId)) ?? {};
+  const theme = isValidTheme(st.theme) ? st.theme : "purple";
+  const timer = validTimerSeconds(st.timer_seconds);
+  const text =
+    "🎨 <b>Customize Your Gate Page</b>\n\n" +
+    `🎨 Theme: <b>${THEMES[theme].label}</b>\n` +
+    `📢 Channel name: <b>${st.channel_name ? esc(st.channel_name) : "not set"}</b>\n` +
+    `🔘 Button text: <b>${esc(st.button_text || "OPEN LINK")}</b>\n` +
+    `⏱ Timer: <b>${timer ? `${timer} seconds` : "default (30 seconds)"}</b>\n\n` +
+    "Changes apply to all your links. The Kodez logo stays as it is.";
+  const markup = keyboard([
+    [btn("🎨 Theme", "cust:theme"), btn("📢 Channel Name", "cust:channel")],
+    [btn("🔘 Button Text", "cust:button"), btn("⏱ Timer", "cust:timer")],
+    [btn("♻️ Reset to Default", "cust:reset")],
+    [btn("🏠 Main Menu", "main_menu")],
+  ]);
+  return { text, markup };
+}
+
+async function showCustomize(env, ctx) {
+  const { text, markup } = await renderCustomize(env, ctx.userId);
+  await sendOrEdit(env, ctx, text, markup);
+}
+
+async function denyCustomize(env, ctx) {
+  const text =
+    "🎨 <b>Customization is a Pro feature</b>\n\n" +
+    "Themes, channel name, button text and custom timer are available on " +
+    "<b>Pro</b> and <b>Lifetime</b> plans. Upgrade to customize your gate page:";
+  if (ctx.callbackId) await sendOrEdit(env, ctx, text, plansKeyboard());
+  else await sendMessage(env, ctx.chatId, text, plansKeyboard());
 }
 
 // ---- list renderers ---------------------------------------------------------
@@ -773,6 +826,71 @@ export async function handleTelegramUpdate(env, update) {
           "It only affects links you create from now on, and only your own account.",
         cancelKeyboard(),
       );
+      return;
+    }
+
+    if (data === "customize" || data.startsWith("cust:")) {
+      if (!(await canCustomize(env, ctx.userId, adminId))) {
+        await denyCustomize(env, ctx);
+        return;
+      }
+      if (data === "customize" || data === "cust:back") {
+        await store.clearConversation(db, ctx.userId);
+        await showCustomize(env, ctx);
+        return;
+      }
+      if (data === "cust:theme") {
+        const keys = Object.keys(THEMES);
+        const rows = [];
+        for (let i = 0; i < keys.length; i += 2) {
+          rows.push(keys.slice(i, i + 2).map((k) => btn(THEMES[k].label, `cust:theme:${k}`)));
+        }
+        rows.push([btn("⬅️ Back", "cust:back")]);
+        await sendOrEdit(env, ctx, "🎨 <b>Choose a theme</b>", keyboard(rows));
+        return;
+      }
+      let cm = data.match(/^cust:theme:(\w+)$/);
+      if (cm && isValidTheme(cm[1])) {
+        await store.setUserSetting(db, ctx.userId, "theme", cm[1]);
+        audit("customize_theme", ctx.userId, "-", cm[1]);
+        await showCustomize(env, ctx);
+        return;
+      }
+      if (data === "cust:channel" || data === "cust:button") {
+        const isChannel = data === "cust:channel";
+        await store.setConversation(db, ctx.userId, isChannel ? S.CUSTOM_CHANNEL : S.CUSTOM_BUTTON, {});
+        await sendOrEdit(
+          env, ctx,
+          isChannel
+            ? `📢 <b>Channel Name</b>\n\nSend the name to show on your gate page (max ${CHANNEL_NAME_MAX} characters), e.g. <code>@MyChannel</code>.`
+            : `🔘 <b>Button Text</b>\n\nSend the text for the open button (max ${BUTTON_TEXT_MAX} characters), e.g. <code>JOIN CHANNEL</code>.`,
+          cancelKeyboard(),
+        );
+        return;
+      }
+      if (data === "cust:timer") {
+        const rows = [];
+        for (let i = 0; i < TIMER_PRESETS.length; i += 3) {
+          rows.push(TIMER_PRESETS.slice(i, i + 3).map((n) => btn(`${n}s`, `cust:timer:${n}`)));
+        }
+        rows.push([btn("⬅️ Back", "cust:back")]);
+        await sendOrEdit(env, ctx, "⏱ <b>Choose the unlock timer</b>", keyboard(rows));
+        return;
+      }
+      cm = data.match(/^cust:timer:(\d{1,3})$/);
+      if (cm && validTimerSeconds(Number(cm[1])) !== null) {
+        await store.setUserSetting(db, ctx.userId, "timer_seconds", Number(cm[1]));
+        audit("customize_timer", ctx.userId, "-", cm[1]);
+        await showCustomize(env, ctx);
+        return;
+      }
+      if (data === "cust:reset") {
+        await store.resetUserSettings(db, ctx.userId);
+        audit("customize_reset", ctx.userId);
+        await showCustomize(env, ctx);
+        return;
+      }
+      await showCustomize(env, ctx);
       return;
     }
     if (data === "my_stats") {
@@ -1260,6 +1378,27 @@ export async function handleTelegramUpdate(env, update) {
       );
       return;
     }
+
+    case S.CUSTOM_CHANNEL:
+    case S.CUSTOM_BUTTON: {
+      const isChannel = conv.state === S.CUSTOM_CHANNEL;
+      if (!(await canCustomize(env, ctx.userId, adminId))) {
+        await store.clearConversation(db, ctx.userId);
+        await denyCustomize(env, ctx);
+        return;
+      }
+      const { value, error } = sanitizeCustomText(text, isChannel ? CHANNEL_NAME_MAX : BUTTON_TEXT_MAX);
+      if (error) {
+        await sendMessage(env, ctx.chatId, `⚠️ ${error}`, cancelKeyboard());
+        return;
+      }
+      await store.setUserSetting(db, ctx.userId, isChannel ? "channel_name" : "button_text", value);
+      await store.clearConversation(db, ctx.userId);
+      audit(isChannel ? "customize_channel" : "customize_button", ctx.userId);
+      const { text: menuText, markup } = await renderCustomize(env, ctx.userId);
+      await sendMessage(env, ctx.chatId, `✅ Saved: <b>${esc(value)}</b>\n\n${menuText}`, markup);
+      return;
+    }
     case S.ADMIN_ASK: {
       if (ctx.userId !== adminId) {
         await store.clearConversation(db, ctx.userId);
@@ -1325,7 +1464,8 @@ async function helpHandler(env, ctx, viaCallback) {
       "🆕 <b>Create Link</b> — add an Open URL and an Unlock URL, get a shareable page link\n" +
       "📋 <b>My Links</b> — view, edit or delete your own links\n" +
       "🔗 <b>Set Open URL</b> — save the Open URL reused for new links\n" +
-      "📊 <b>Statistics</b> — your link counts\n\n" +
+      "📊 <b>Statistics</b> — your link counts\n" +
+      "🎨 <b>Customize</b> — gate theme, channel name, button text, timer (Pro/Lifetime)\n\n" +
       "💎 <b>Plans</b> — subscribe or renew (bank transfer / eZ Cash)\n" +
       "🧾 <b>My Plan</b> — your plan, expiry and monthly usage\n\n" +
       "Commands: /start, /help, /cancel, /plans, /myplan";
