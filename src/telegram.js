@@ -62,6 +62,7 @@ const S = {
   PAYMENT_SLIP: "payment_slip",
   CUSTOM_CHANNEL: "custom_channel",
   CUSTOM_BUTTON: "custom_button",
+  CHANGE_ALL_OPEN: "change_all_open",
 };
 
 function audit(action, actor, target = "-", result = "ok") {
@@ -99,6 +100,7 @@ function mainMenuKeyboard(userId, adminId) {
   const rows = [
     [btn("🆕 Create Link", "create_new")],
     [btn("📋 My Links", "my_links"), btn("🔗 Set Open URL", "set_open_url")],
+    [btn("🔁 Change All Open Links", "change_all_open")],
     [btn("📊 Statistics", "my_stats"), btn("🎨 Customize", "customize")],
     [btn("❓ Help", "help")],
     [btn("💎 Plans", "plans"), btn("🧾 My Plan", "my_plan")],
@@ -814,6 +816,19 @@ export async function handleTelegramUpdate(env, update) {
       );
       return;
     }
+    if (data === "change_all_open") {
+      await store.clearConversation(db, ctx.userId);
+      const total = await store.countLinksForUser(db, ctx.userId);
+      await store.setConversation(db, ctx.userId, S.CHANGE_ALL_OPEN, {});
+      await sendOrEdit(
+        env, ctx,
+        "🔁 <b>Change All Open Links</b>\n\n" +
+          `This updates the <b>Open URL</b> on all <b>${total}</b> of your existing links, ` +
+          "and saves it as your default for new links.\n\nSend the new Open URL:",
+        cancelKeyboard(),
+      );
+      return;
+    }
     if (data === "set_open_url") {
       await store.clearConversation(db, ctx.userId);
       const saved = await store.getSavedOpenUrl(db, ctx.userId);
@@ -1278,6 +1293,22 @@ export async function handleTelegramUpdate(env, update) {
           `<b>Your link:</b>\n${esc(pageUrl(env.FRONTEND_BASE_URL, linkId))}\n\n` +
           "<i>Open URL saved for next time.</i>",
         afterCreateKeyboard(),
+      );
+      return;
+    }
+    case S.CHANGE_ALL_OPEN: {
+      const { url, error } = validateUrl(text);
+      if (error) {
+        await sendMessage(env, ctx.chatId, `⚠️ ${error}\nPlease send a valid URL.`, cancelKeyboard());
+        return;
+      }
+      const changed = await store.updateAllOpenUrls(db, ctx.userId, url, adminId);
+      await store.clearConversation(db, ctx.userId);
+      audit("change_all_open", ctx.userId, changed);
+      await sendMessage(
+        env, ctx.chatId,
+        `✅ <b>Done!</b> Open URL updated on <b>${changed}</b> link(s).\n\n<code>${esc(short(url, 200))}</code>`,
+        menu(),
       );
       return;
     }

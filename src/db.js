@@ -309,6 +309,17 @@ export async function setSavedOpenUrl(db, telegramId, openUrl, adminId) {
   return Boolean(res.meta && res.meta.changes === 1);
 }
 
+/** Change open_url on every link the user owns + saved pref. Returns count. */
+export async function updateAllOpenUrls(db, telegramId, openUrl, adminId) {
+  const cond = authCondition(telegramId, adminId);
+  const res = await db
+    .prepare(`UPDATE links SET open_url = ? WHERE telegram_id = ? AND ${cond.sql}`)
+    .bind(openUrl, telegramId, ...cond.params)
+    .run();
+  await db.prepare(UPSERT_PREF).bind(telegramId, openUrl).run();
+  return res.meta ? res.meta.changes : 0;
+}
+
 export async function listAllLinks(db, limit, offset) {
   const totalRow = await db.prepare("SELECT COUNT(*) AS n FROM links").first();
   const { results } = await db
