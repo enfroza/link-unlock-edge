@@ -696,7 +696,6 @@ export function landingPageHtml(opts = {}) {
     </div>
     <p class="sub">Just a dancing cat. 🐱<br>
       This is a private link gateway — if you received an unlock link, open it directly to continue.</p>
-    <p class="sub" style="margin-top:18px;font-size:.95rem"><b>Kodez Link Unlock</b> is a gated-link service for Telegram channel admins in Sri Lanka and worldwide. Create secure unlock links for your content, protect downloads behind steps, and track gate visits and unlocks with built-in analytics. <a href="/pricing" style="text-decoration:underline">See plans and pricing</a> — Starter Rs. 490/month, Pro Rs. 990/month unlimited, Lifetime Rs. 9,900.</p>
   </section>
   ${footer()}
 </main>`;
