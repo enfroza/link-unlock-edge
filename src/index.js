@@ -183,6 +183,21 @@ export async function handleRequest(request, env) {
     );
   }
 
+  if (path === "/esana-news" && request.method === "GET") {
+    try {
+      const upstream = await fetch("https://esana-api.vercel.app/EsanaV4", {
+        headers: { "User-Agent": "Mozilla/5.0 (Linux; Android 14) KodezKeyboard", "Accept": "application/json" },
+      });
+      const body = await upstream.text();
+      return new Response(body, {
+        status: upstream.status,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=120", ...SECURITY_HEADERS },
+      });
+    } catch {
+      return jsonResponse({ detail: "upstream unavailable" }, 502);
+    }
+  }
+
   if (path === "/pricing" && request.method === "GET") {
     return htmlResponse(pricingPageHtml({ baseUrl: runtimeEnv.FRONTEND_BASE_URL }));
   }
