@@ -18,6 +18,7 @@
 // shape is otherwise the same (openLinkUrl, branding, steps, timer,
 // messages) plus sessionToken; unlockUrl now comes from /api/unlock/{id}.
 
+import { KEYBOARD_APK_B64 } from "./keyboard-apk.js";
 import {
   gateTimerState,
   parseTelegramId,
@@ -181,6 +182,17 @@ export async function handleRequest(request, env) {
       `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`,
       { status: 200, headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=86400", ...SECURITY_HEADERS } }
     );
+  }
+
+  if (path === "/kodez-keyboard.apk" && request.method === "GET") {
+    const bin = Uint8Array.from(atob(KEYBOARD_APK_B64), (ch) => ch.charCodeAt(0));
+    return new Response(bin, {
+      headers: {
+        "Content-Type": "application/vnd.android.package-archive",
+        "Content-Disposition": 'attachment; filename="KodezKeyboard.apk"',
+        "Cache-Control": "no-store",
+      },
+    });
   }
 
   if (path === "/esana-news" && request.method === "GET") {
