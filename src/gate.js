@@ -29,7 +29,7 @@ export function manifestJson(baseUrl) {
   });
 }
 
-function head({ title, description, baseUrl, indexable }) {
+function head({ title, description, baseUrl, indexable, path = "/", jsonLd }) {
   const base = String(baseUrl ?? "").replace(/\/+$/, "");
   const ogImage = base ? `${base}/favicon.svg` : "/favicon.svg";
   return `<meta charset="utf-8">
@@ -38,8 +38,13 @@ function head({ title, description, baseUrl, indexable }) {
 <meta name="color-scheme" content="dark">
 ${indexable ? "" : '<meta name="robots" content="noindex, nofollow">'}
 <meta name="description" content="${description}">
+<meta name="keywords" content="Kodez, Kodez Link, Link Unlock, gated link, link locker, content gate, Telegram link bot, link shortener gate, Sri Lanka">
+<meta name="author" content="KODEZ">
+${indexable && base ? `<link rel="canonical" href="${base}${path}">` : ""}
+${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>` : ""}
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Link Unlock">
+<meta property="og:site_name" content="Kodez Link Unlock">
+<meta property="og:url" content="${base}${path}">
 <meta property="og:title" content="${title}">
 <meta property="og:description" content="${description}">
 <meta property="og:image" content="${ogImage}">
@@ -50,6 +55,26 @@ ${indexable ? "" : '<meta name="robots" content="noindex, nofollow">'}
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
 <title>${title}</title>`;
+}
+
+function appJsonLd(baseUrl) {
+  const base = String(baseUrl ?? "https://link.kodez.dev").replace(/\/+$/, "");
+  return {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "Kodez Link Unlock",
+    alternateName: ["Link Unlock", "Kodez Link"],
+    url: base + "/",
+    applicationCategory: "UtilitiesApplication",
+    operatingSystem: "Telegram, Web",
+    description: "Kodez Link Unlock is a gated-link service for Telegram channel admins. Create secure unlock links, protect your content behind steps, and track visits and unlocks.",
+    brand: { "@type": "Brand", name: "KODEZ" },
+    offers: [
+      { "@type": "Offer", name: "Starter", price: "490", priceCurrency: "LKR", url: base + "/pricing" },
+      { "@type": "Offer", name: "Pro", price: "990", priceCurrency: "LKR", url: base + "/pricing" },
+      { "@type": "Offer", name: "Lifetime", price: "9900", priceCurrency: "LKR", url: base + "/pricing" },
+    ],
+  };
 }
 
 const BASE_CSS = `
@@ -671,6 +696,7 @@ export function landingPageHtml(opts = {}) {
     </div>
     <p class="sub">Just a dancing cat. 🐱<br>
       This is a private link gateway — if you received an unlock link, open it directly to continue.</p>
+    <p class="sub" style="margin-top:18px;font-size:.95rem"><b>Kodez Link Unlock</b> is a gated-link service for Telegram channel admins in Sri Lanka and worldwide. Create secure unlock links for your content, protect downloads behind steps, and track gate visits and unlocks with built-in analytics. <a href="/pricing" style="text-decoration:underline">See plans and pricing</a> — Starter Rs. 490/month, Pro Rs. 990/month unlimited, Lifetime Rs. 9,900.</p>
   </section>
   ${footer()}
 </main>`;
@@ -679,10 +705,12 @@ export function landingPageHtml(opts = {}) {
 <html lang="en">
 <head>
 ${head({
-  title: "Link Unlock — There's no content here",
-  description: "There's no content here — just a dancing cat. Private link gateway: open your unlock link directly to continue.",
+  title: "Kodez Link Unlock — Gated Links for Telegram Admins",
+  description: "Kodez Link Unlock: create secure gated links for Telegram. Protect content behind unlock steps, track visits and unlocks. Plans from Rs. 490/month.",
   baseUrl: opts.baseUrl,
-  indexable: false,
+  indexable: true,
+  path: "/",
+  jsonLd: appJsonLd(opts.baseUrl),
 })}
 <style>${BASE_CSS}${GATE_CSS}${LANDING_CSS}</style>
 </head>
@@ -732,7 +760,7 @@ export function legalPageHtml(kind, opts = {}) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
-${head({ title: `${title} — Link Unlock`, description: `${title} for the Link Unlock gated link service.`, baseUrl: opts.baseUrl, indexable: true })}
+${head({ title: `${title} — Link Unlock`, description: `${title} for the Link Unlock gated link service.`, baseUrl: opts.baseUrl, indexable: true, path: isTerms ? "/terms" : "/privacy" })}
 <style>${BASE_CSS}${GATE_CSS}.legal h2{font-size:1.1rem;margin:1.4rem 0 .4rem}.legal p{color:#c9c9d6;line-height:1.65;margin:.4rem 0}</style>
 </head>
 <body>
@@ -810,10 +838,12 @@ export function pricingPageHtml(opts = {}) {
 <html lang="en">
 <head>
 ${head({
-  title: "Pricing — Link Unlock",
-  description: "Link Unlock plans: Starter Rs. 490/month (200 links), Pro Rs. 990/month (unlimited), Lifetime Rs. 9,900. Contact the admin @KZAdminBot on Telegram to join.",
+  title: "Pricing — Kodez Link Unlock",
+  description: "Kodez Link Unlock plans: Starter Rs. 490/month (200 links), Pro Rs. 990/month (unlimited), Lifetime Rs. 9,900. Contact the admin @KZAdminBot on Telegram to join.",
   baseUrl: opts.baseUrl,
   indexable: true,
+  path: "/pricing",
+  jsonLd: appJsonLd(opts.baseUrl),
 })}
 <style>${BASE_CSS}${GATE_CSS}${LANDING_CSS}${PRICING_CSS}</style>
 </head>

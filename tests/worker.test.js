@@ -418,7 +418,7 @@ test("health + gate page + landing", async () => {
   assert.match(landingHtml, /alt="A cat dancing"/);
   // The GIF host is the ONLY external asset allowed anywhere on the landing.
   for (const m of landingHtml.matchAll(/(?:src|srcset|href)="(https?:\/\/[^"]+)"/g)) {
-    assert.ok(m[1].startsWith("https://media.giphy.com/"), `unexpected external URL: ${m[1]}`);
+    assert.ok(m[1].startsWith("https://media.giphy.com/") || m[1].startsWith("https://link.kodez.dev"), `unexpected external URL: ${m[1]}`);
   }
   // CSP permits exactly that one image host.
   assert.match(landing.headers.get("content-security-policy"), /img-src data: 'self' https:\/\/media\.giphy\.com;/);

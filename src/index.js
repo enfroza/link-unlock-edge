@@ -164,6 +164,25 @@ export async function handleRequest(request, env) {
     return htmlResponse(url.searchParams.has("id") ? gatePageHtml(opts) : landingPageHtml(opts));
   }
 
+  if (path === "/robots.txt" && request.method === "GET") {
+    const base = runtimeEnv.FRONTEND_BASE_URL;
+    return new Response(
+      "User-agent: *\nAllow: /$\nAllow: /pricing\nAllow: /terms\nAllow: /privacy\nDisallow: /api/\nDisallow: /*?id=\n\nSitemap: " + base + "/sitemap.xml\n",
+      { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=86400", ...SECURITY_HEADERS } }
+    );
+  }
+
+  if (path === "/sitemap.xml" && request.method === "GET") {
+    const base = runtimeEnv.FRONTEND_BASE_URL;
+    const urls = ["/", "/pricing", "/terms", "/privacy"]
+      .map((p) => `  <url><loc>${base}${p}</loc></url>`)
+      .join("\n");
+    return new Response(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`,
+      { status: 200, headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=86400", ...SECURITY_HEADERS } }
+    );
+  }
+
   if (path === "/pricing" && request.method === "GET") {
     return htmlResponse(pricingPageHtml({ baseUrl: runtimeEnv.FRONTEND_BASE_URL }));
   }
