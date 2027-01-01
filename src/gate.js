@@ -289,44 +289,6 @@ h1 .grad{background:linear-gradient(92deg,#c084fc,#a855f7 45%,#818cf8);-webkit-b
 .hidden{display:none!important}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 
-/* ---- Liquid Glass ---- */
-.card,.panel,.badge,.create-link{
-  backdrop-filter:blur(28px) saturate(1.9) brightness(1.12);
-  -webkit-backdrop-filter:blur(28px) saturate(1.9) brightness(1.12);
-}
-.card{
-  background:linear-gradient(155deg,rgba(255,255,255,.14),rgba(255,255,255,.04) 38%,rgba(124,58,237,.10) 72%,rgba(255,255,255,.06));
-  border:1px solid rgba(255,255,255,.28);
-  box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 70px rgba(124,58,237,.22),
-    inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 0 rgba(255,255,255,.12),
-    inset 1px 0 0 rgba(255,255,255,.18),inset -1px 0 0 rgba(255,255,255,.10);
-}
-.card::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
-  background:radial-gradient(120% 55% at 18% -8%,rgba(255,255,255,.38),transparent 55%),
-             linear-gradient(115deg,transparent 42%,rgba(255,255,255,.10) 50%,transparent 58%);
-}
-.panel,.badge{
-  background:linear-gradient(150deg,rgba(255,255,255,.13),rgba(255,255,255,.04));
-  border:1px solid rgba(255,255,255,.22);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(255,255,255,.08),0 12px 32px rgba(0,0,0,.28);
-}
-.topbar{backdrop-filter:blur(26px) saturate(1.8);-webkit-backdrop-filter:blur(26px) saturate(1.8);
-  background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.02) 80%,transparent);
-  border-bottom:1px solid rgba(255,255,255,.10)}
-.create-link,.btn.primary,.btn.success{
-  background:linear-gradient(150deg,rgba(255,255,255,.32),rgba(255,255,255,.08) 45%,rgba(124,58,237,.55));
-  border:1px solid rgba(255,255,255,.45);
-  backdrop-filter:blur(18px) saturate(1.8);-webkit-backdrop-filter:blur(18px) saturate(1.8);
-  box-shadow:0 16px 40px rgba(124,58,237,.40),inset 0 1px 0 rgba(255,255,255,.65),
-    inset 0 -8px 18px rgba(255,255,255,.10);
-}
-.btn:disabled{background:linear-gradient(150deg,rgba(255,255,255,.10),rgba(255,255,255,.03));
-  border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
-.emblem .core{backdrop-filter:blur(14px) saturate(1.7);-webkit-backdrop-filter:blur(14px) saturate(1.7);
-  background:linear-gradient(150deg,rgba(255,255,255,.38),rgba(168,85,247,.28) 55%,rgba(79,70,229,.30));
-  border:1px solid rgba(255,255,255,.55);
-  box-shadow:0 0 40px rgba(168,85,247,.5),inset 0 2px 0 rgba(255,255,255,.7),inset 0 -10px 20px rgba(255,255,255,.12)}
-.blob{opacity:.75;filter:blur(56px)}
 `;
 
 const LANDING_CSS = `
