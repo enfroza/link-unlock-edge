@@ -625,7 +625,7 @@ export async function handleTelegramUpdate(env, update) {
         env, ctx,
         `💎 <b>${planLabel(plan)} — Rs. ${PLANS[plan].price.toLocaleString("en-US")}</b>\n\n` +
           `${payText}\n\n` +
-          "After paying, <b>send a photo of your payment slip</b> here. " +
+          "After paying, <b>send your payment slip</b> here — a photo or the PDF receipt from your bank app. " +
           "Your plan is activated once the administrator approves it.",
         cancelKeyboard(),
       );
@@ -1015,20 +1015,27 @@ export async function handleTelegramUpdate(env, update) {
     return;
   }
 
-  // ---------- payment slip photo ----------
-  if (message && Array.isArray(message.photo) && message.photo.length) {
+  // ---------- payment slip photo / PDF document ----------
+  const slipDoc =
+    message && message.document &&
+    ((message.document.mime_type || "").startsWith("image/") ||
+      message.document.mime_type === "application/pdf")
+      ? message.document
+      : null;
+  if (message && ((Array.isArray(message.photo) && message.photo.length) || slipDoc)) {
     const conv = await store.getConversation(db, ctx.userId);
     if (!conv || conv.state !== S.PAYMENT_SLIP || !isValidPlan(conv.data.plan)) {
-      await sendMessage(env, ctx.chatId, "💎 Choose a plan first with /plans, then send your payment slip photo.", plansKeyboard());
+      await sendMessage(env, ctx.chatId, "💎 Choose a plan first with /plans, then send your payment slip (photo or PDF).", plansKeyboard());
       return;
     }
     const plan = conv.data.plan;
     await store.clearConversation(db, ctx.userId);
-    const fileId = message.photo[message.photo.length - 1].file_id;
     const who = ctx.username ? `@${esc(ctx.username)} · ` : "";
-    await tgApi(env, "sendPhoto", {
+    await tgApi(env, slipDoc ? "sendDocument" : "sendPhoto", {
       chat_id: adminId,
-      photo: fileId,
+      ...(slipDoc
+        ? { document: slipDoc.file_id }
+        : { photo: message.photo[message.photo.length - 1].file_id }),
       caption:
         `🧾 <b>Payment slip</b>\n\nUser: ${who}<code>${ctx.userId}</code>\n` +
         `Plan: <b>${planLabel(plan)} — Rs. ${PLANS[plan].price.toLocaleString("en-US")}</b>`,
@@ -1234,7 +1241,7 @@ export async function handleTelegramUpdate(env, update) {
   {
     const conv = await store.getConversation(db, ctx.userId);
     if (conv && conv.state === S.PAYMENT_SLIP) {
-      await sendMessage(env, ctx.chatId, "🧾 Please send a <b>photo</b> of your payment slip, or tap Cancel.", cancelKeyboard());
+      await sendMessage(env, ctx.chatId, "🧾 Please send your payment slip as a <b>photo or PDF</b>, or tap Cancel.", cancelKeyboard());
       return;
     }
   }
