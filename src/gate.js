@@ -848,14 +848,14 @@ export function pricingPageHtml(opts = {}) {
         <span class="tag">Most popular</span>
         <h2>Pro</h2>
         <p class="price">Rs. 990 <span>/ month</span></p>
-        <ul><li>Unlimited unlock links</li><li>Secure server-verified gate</li><li>Best for active channel admins</li></ul>
+        <ul><li>Unlimited unlock links</li><li>Gate customization — themes, channel name, button text, timer</li><li>Secure server-verified gate</li><li>Best for active channel admins</li></ul>
         <a class="join" href="${bot}" target="_blank" rel="noopener">Contact Admin — Pro</a>
       </section>
       <section class="plan">
         <span class="tag">One-time</span>
         <h2>Lifetime</h2>
         <p class="price">Rs. 9,900 <span>once</span></p>
-        <ul><li>Unlimited unlock links</li><li>No monthly payments, ever</li><li>Pay once, use forever</li></ul>
+        <ul><li>Unlimited unlock links</li><li>Gate customization — themes, channel name, button text, timer</li><li>No monthly payments, ever</li><li>Pay once, use forever</li></ul>
         <a class="join" href="${bot}" target="_blank" rel="noopener">Contact Admin — Lifetime</a>
       </section>
     </div>
