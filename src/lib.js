@@ -178,7 +178,7 @@ export function gateTimerState(payload, nowSeconds, durationSeconds) {
 export const PLANS = {
   starter: { name: "Starter", price: 490, monthlyLimit: 200, days: 30 },
   pro: { name: "Pro", price: 990, monthlyLimit: null, days: 30 },
-  lifetime: { name: "Lifetime", price: 9900, monthlyLimit: null, days: null },
+  lifetime: { name: "Lifetime", price: 5900, monthlyLimit: null, days: null },
 };
 
 export function isValidPlan(plan) {

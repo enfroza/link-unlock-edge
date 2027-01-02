@@ -170,7 +170,7 @@ function plansKeyboard() {
   return keyboard([
     [btn("⭐ Starter — Rs. 490/month", "plan:starter")],
     [btn("🚀 Pro — Rs. 990/month", "plan:pro")],
-    [btn("♾️ Lifetime — Rs. 9,900", "plan:lifetime")],
+    [btn("♾️ Lifetime — Rs. 5,900", "plan:lifetime")],
     [btn("🏠 Main Menu", "main_menu")],
   ]);
 }
@@ -180,7 +180,7 @@ function plansText() {
     "💎 <b>Link Unlock Plans</b>\n\n" +
     "⭐ <b>Starter — Rs. 490/month</b>\n200 links/month, custom timer\n\n" +
     "🚀 <b>Pro — Rs. 990/month</b>\nUnlimited links, gate customization (themes, channel name, button text, timer), all features\n\n" +
-    "♾️ <b>Lifetime — Rs. 9,900</b>\nPro features forever, pay once\n\n" +
+    "♾️ <b>Lifetime — Rs. 5,900</b>\nPro features forever, pay once\n\n" +
     "Payment: bank transfer / eZ Cash. Choose a plan below:"
   );
 }
@@ -249,7 +249,7 @@ function addPlanKeyboard(target) {
   return keyboard([
     [btn("⭐ Starter — Rs. 490/month", `adm:addplan:${target}:starter`)],
     [btn("🚀 Pro — Rs. 990/month", `adm:addplan:${target}:pro`)],
-    [btn("♾️ Lifetime — Rs. 9,900", `adm:addplan:${target}:lifetime`)],
+    [btn("♾️ Lifetime — Rs. 5,900", `adm:addplan:${target}:lifetime`)],
     [btn("✅ No plan — approve only", `adm:addplan:${target}:none`)],
     [btn("🏠 Main Menu", "main_menu")],
   ]);

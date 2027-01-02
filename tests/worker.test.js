@@ -682,7 +682,7 @@ test("plan catalogue + expiry maths", () => {
   assert.equal(PLANS.starter.monthlyLimit, 200);
   assert.equal(PLANS.pro.price, 990);
   assert.equal(PLANS.pro.monthlyLimit, null);
-  assert.equal(PLANS.lifetime.price, 9900);
+  assert.equal(PLANS.lifetime.price, 5900);
 
   const now = Date.parse("2026-12-29T00:00:00Z");
   assert.equal(computeExpiry("starter", now), "2027-01-28 00:00:00");
@@ -736,7 +736,7 @@ test("buy flow: plans -> slip photo -> admin approve activates + approves", asyn
 
   await webhook(env, msgUpdate(STRANGER, "/plans"));
   assert.match(sentTexts().at(-1), /Starter — Rs\. 490/);
-  assert.match(sentTexts().at(-1), /Lifetime — Rs\. 9,900/);
+  assert.match(sentTexts().at(-1), /Lifetime — Rs\. 5,900/);
 
   await webhook(env, cbUpdate(STRANGER, "plan:starter"));
   assert.match(sentTexts().at(-1), /Acc: 123/);

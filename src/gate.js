@@ -72,7 +72,7 @@ function appJsonLd(baseUrl) {
     offers: [
       { "@type": "Offer", name: "Starter", price: "490", priceCurrency: "LKR", url: base + "/pricing" },
       { "@type": "Offer", name: "Pro", price: "990", priceCurrency: "LKR", url: base + "/pricing" },
-      { "@type": "Offer", name: "Lifetime", price: "9900", priceCurrency: "LKR", url: base + "/pricing" },
+      { "@type": "Offer", name: "Lifetime", price: "5900", priceCurrency: "LKR", url: base + "/pricing" },
     ],
   };
 }
@@ -854,7 +854,7 @@ export function pricingPageHtml(opts = {}) {
       <section class="plan">
         <span class="tag">One-time</span>
         <h2>Lifetime</h2>
-        <p class="price">Rs. 9,900 <span>once</span></p>
+        <p class="price">Rs. 5,900 <span>once</span></p>
         <ul><li>Unlimited unlock links</li><li>Gate customization — themes, channel name, button text, timer</li><li>No monthly payments, ever</li><li>Pay once, use forever</li></ul>
         <a class="join" href="${bot}" target="_blank" rel="noopener">Contact Admin — Lifetime</a>
       </section>
@@ -878,7 +878,7 @@ export function pricingPageHtml(opts = {}) {
 <head>
 ${head({
   title: "Pricing — Kodez Link Unlock",
-  description: "Kodez Link Unlock plans: Starter Rs. 490/month (200 links), Pro Rs. 990/month (unlimited), Lifetime Rs. 9,900. Contact the admin @KZAdminBot on Telegram to join.",
+  description: "Kodez Link Unlock plans: Starter Rs. 490/month (200 links), Pro Rs. 990/month (unlimited), Lifetime Rs. 5,900. Contact the admin @KZAdminBot on Telegram to join.",
   baseUrl: opts.baseUrl,
   indexable: true,
   path: "/pricing",
