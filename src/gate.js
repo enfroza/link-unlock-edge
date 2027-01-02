@@ -786,12 +786,20 @@ export function legalPageHtml(kind, opts = {}) {
     <p>The gate page may use minimal browser storage needed for the unlock flow to work. Advertising partners, where enabled, may use their own cookies under their own policies.</p>
     <h2>Data removal</h2>
     <p>Approved users can ask the operator to delete their links and account data through the Telegram channel @KodezLK. Removed data may remain in backups for a limited period.</p>
+    <h2>Purpose and legal basis</h2>
+    <p>We process this data only to provide the Link Unlock service: creating and operating gated links, managing subscriptions and payments, preventing abuse, and enforcing the unlock timer. This processing is based on your use of the service and, where applicable, your consent.</p>
+    <h2>Retention</h2>
+    <p>Account and link data is kept while your account is active. Gate visit and unlock statistics are kept in aggregate form to show link owners their counts. Data is deleted when an account is removed, subject to limited backup retention.</p>
+    <h2>Third parties</h2>
+    <p>The service runs on Cloudflare (hosting and database) and interacts with Telegram (the bot). These providers process data on our behalf under their own security measures. Data may be processed on servers outside Sri Lanka as part of this hosting.</p>
+    <h2>Your data, your questions</h2>
+    <p>You can ask what data we hold about you, or ask for it to be corrected or deleted, by contacting the operator through the Telegram channel @KodezLK. We handle personal data in line with Sri Lanka's Personal Data Protection Act.</p>
     <h2>Changes</h2>
     <p>This policy may be updated from time to time; the current version is always available on this page.</p>`;
   const main = `<main class="wrap">
   <section class="hero" style="text-align:left">
     <h1 style="font-size:2rem">${title}</h1>
-    <p class="sub" style="text-align:left">Last updated: 29 December 2026</p>
+    <p class="sub" style="text-align:left">Last updated: 2 January 2027</p>
     <div class="legal">${body}</div>
   </section>
   ${footer()}
